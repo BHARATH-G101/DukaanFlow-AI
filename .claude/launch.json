@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "dukaanflow",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["backend/src/index.js"],
+      "port": 4173
+    }
+  ]
+}

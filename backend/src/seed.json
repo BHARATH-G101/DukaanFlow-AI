@@ -1,0 +1,99 @@
+{
+  "store": {
+    "category": "Kirana / General store",
+    "cash_available": 42500,
+    "upcoming_expenses": 7000,
+    "operating_buffer": 9000
+  },
+  "suppliers": [
+    { "id": "kaveri", "name": "Kaveri Distributors", "contact": "Sunil Rao", "phone": "", "amount_due": 11000, "due_in_days": 3, "avg_delivery_days": 1, "rating": 4.5, "min_order": 0, "notes": "Dairy and staples. Delivers next morning.", "lat": 12.9352, "lng": 77.6245 },
+    { "id": "city", "name": "City Wholesale", "contact": "Ramesh Gupta", "phone": "", "amount_due": 4500, "due_in_days": 7, "avg_delivery_days": 2, "rating": 4.2, "min_order": 0, "notes": "Snacks, biscuits and cold drinks.", "lat": 12.9784, "lng": 77.5726 },
+    { "id": "metro", "name": "Metro Cash & Carry", "contact": "Self-pickup", "phone": "", "amount_due": 2500, "due_in_days": 14, "avg_delivery_days": 0, "rating": 4.0, "min_order": 0, "notes": "Self-pickup. Personal care, household, coffee.", "lat": 13.0112, "lng": 77.5552 },
+    { "id": "dairydirect", "name": "Dairy Direct", "contact": "Kiran Nair", "phone": "", "amount_due": 0, "due_in_days": null, "avg_delivery_days": 1, "rating": 3.8, "min_order": 500, "notes": "Cheaper on curd. Not yet a regular supplier.", "lat": 12.9166, "lng": 77.6101 },
+    { "id": "freshfarms", "name": "Fresh Farms Co.", "contact": "Anand Kumar", "phone": "", "amount_due": 0, "due_in_days": null, "avg_delivery_days": 2, "rating": 4.1, "min_order": 2000, "notes": "Competitive on staples. Minimum order ₹2,000.", "lat": 12.9592, "lng": 77.6974 }
+  ],
+  "products": [
+    { "id": "milk", "name": "Amul Cow Milk", "brand": "Amul", "unit": "500 ml", "category": "Dairy & bread", "barcode": "8901262260374", "mrp": 28, "selling_price": 28, "unit_cost": 25, "stock": 12, "daily_sales": 18, "supplier_id": "kaveri", "target_days": 3, "batches": [[8, 1], [4, 2]], "description": "Pasteurised cow milk in a pouch. Keep refrigerated and use within two days of opening." },
+    { "id": "butter", "name": "Amul Pasteurised Butter", "brand": "Amul", "unit": "100 g", "category": "Dairy & bread", "barcode": "8901262010153", "mrp": 58, "selling_price": 58, "unit_cost": 50, "stock": 14, "daily_sales": 2.2, "supplier_id": "kaveri", "target_days": 10, "batches": [[14, 45]], "description": "Salted table butter made from fresh cream. Store in the refrigerator." },
+    { "id": "dahi", "name": "Amul Masti Dahi", "brand": "Amul", "unit": "1 kg", "category": "Dairy & bread", "barcode": "8901262200677", "mrp": 77, "selling_price": 77, "unit_cost": 68, "stock": 6, "daily_sales": 3.5, "supplier_id": "kaveri", "target_days": 4, "batches": [[6, 2]], "description": "Thick set curd made from toned milk. Keep chilled; best eaten within a week of packing." },
+    { "id": "cheese", "name": "Amul Processed Cheese Block", "brand": "Amul", "unit": "200 g", "category": "Dairy & bread", "barcode": "8901262020039", "mrp": 140, "selling_price": 135, "unit_cost": 118, "stock": 9, "daily_sales": 0.6, "supplier_id": "kaveri", "target_days": 14, "batches": [[9, 70]], "description": "Processed cheese block for sandwiches, pizza and cooking. Refrigerate after opening." },
+    { "id": "bread", "name": "Britannia Brown Bread", "brand": "Britannia", "unit": "200 g", "category": "Dairy & bread", "barcode": "8901063338838", "mrp": 30, "selling_price": 30, "unit_cost": 25, "stock": 7, "daily_sales": 5, "supplier_id": "kaveri", "target_days": 2, "batches": [[7, 1]], "description": "Soft sliced brown bread with whole wheat flour. Short shelf life: sell oldest packs first." },
+    { "id": "lays-masala", "name": "Lay's India's Magic Masala Chips", "brand": "Lay's", "unit": "26.5 g", "category": "Snacks", "barcode": "8901491503020", "mrp": 10, "selling_price": 10, "unit_cost": 8.3, "stock": 30, "daily_sales": 11, "supplier_id": "city", "target_days": 7, "batches": [[30, 60]], "description": "Potato chips with a spicy Indian masala seasoning. The ₹10 pack is a top impulse buy." },
+    { "id": "lays-cream", "name": "Lay's American Style Cream & Onion", "brand": "Lay's", "unit": "12.3 g", "category": "Snacks", "barcode": "8901491502030", "mrp": 5, "selling_price": 5, "unit_cost": 4.1, "stock": 48, "daily_sales": 7, "supplier_id": "city", "target_days": 7, "batches": [[48, 70]], "description": "Potato chips with a cream and onion flavour, in a ₹5 pack." },
+    { "id": "kurkure", "name": "Kurkure Masala Munch", "brand": "Kurkure", "unit": "78 g", "category": "Snacks", "barcode": "8901491100519", "mrp": 20, "selling_price": 20, "unit_cost": 16.5, "stock": 22, "daily_sales": 9, "supplier_id": "city", "target_days": 7, "batches": [[22, 50]], "description": "Crunchy corn and rice puffs with a tangy masala coating." },
+    { "id": "bhujia", "name": "Haldiram's Aloo Bhujia", "brand": "Haldiram's", "unit": "200 g", "category": "Snacks", "barcode": "8904063218124", "mrp": 55, "selling_price": 55, "unit_cost": 45, "stock": 18, "daily_sales": 2, "supplier_id": "city", "target_days": 10, "batches": [[18, 6]], "description": "Crispy potato and gram flour sev with mild spices. A tea-time favourite." },
+    { "id": "bingo", "name": "Bingo Mad Angles Achaari Masti", "brand": "Bingo", "unit": "66 g", "category": "Snacks", "barcode": "8901725013660", "mrp": 20, "selling_price": 20, "unit_cost": 16.5, "stock": 40, "daily_sales": 6, "supplier_id": "city", "target_days": 7, "batches": [[40, 90]], "description": "Triangle-shaped crisps with a tangy pickle flavour." },
+    { "id": "parle-g", "name": "Parle-G Original Gluco Biscuits", "brand": "Parle", "unit": "250 g", "category": "Biscuits", "barcode": "8901719101038", "mrp": 25, "selling_price": 25, "unit_cost": 21, "stock": 95, "daily_sales": 12, "supplier_id": "city", "target_days": 7, "batches": [[95, 150]], "description": "India's classic glucose biscuit. Fast-moving; keep a steady stock." },
+    { "id": "goodday", "name": "Britannia Good Day Cashew Cookies", "brand": "Britannia", "unit": "52.5 g", "category": "Biscuits", "barcode": "8901063093522", "mrp": 10, "selling_price": 10, "unit_cost": 8, "stock": 120, "daily_sales": 8, "supplier_id": "city", "target_days": 7, "batches": [[120, 120]], "description": "Buttery cookies with cashew bits." },
+    { "id": "marie", "name": "Britannia Marie Gold", "brand": "Britannia", "unit": "250 g", "category": "Biscuits", "barcode": "8901063151383", "mrp": 40, "selling_price": 40, "unit_cost": 33, "stock": 26, "daily_sales": 3, "supplier_id": "city", "target_days": 10, "batches": [[26, 160]], "description": "Light, crisp tea biscuits." },
+    { "id": "dark-fantasy", "name": "Sunfeast Dark Fantasy Choco Fills", "brand": "Sunfeast", "unit": "75 g", "category": "Biscuits", "barcode": "8901725015916", "mrp": 40, "selling_price": 40, "unit_cost": 33, "stock": 24, "daily_sales": 0.7, "supplier_id": "city", "target_days": 14, "batches": [[24, 30]], "description": "Chocolate cookies with a molten choco filling." },
+    { "id": "basmati", "name": "India Gate Basmati Rice Dubar", "brand": "India Gate", "unit": "1 kg", "category": "Rice, atta & dal", "barcode": "0690225101134", "mrp": 150, "selling_price": 145, "unit_cost": 118, "stock": 26, "daily_sales": 2.3, "supplier_id": "kaveri", "target_days": 10, "batches": [[26, 300]], "description": "Aged basmati rice with long grains. Good for daily rice and pulao." },
+    { "id": "toor-dal", "name": "Simply Smart Toor Dal", "brand": "Simply Smart", "unit": "1 kg", "category": "Rice, atta & dal", "barcode": "8904132965898", "mrp": 175, "selling_price": 165, "unit_cost": 138, "stock": 18, "daily_sales": 4.5, "supplier_id": "kaveri", "target_days": 7, "batches": [[18, 200]], "description": "Unpolished split pigeon peas for sambar and dal." },
+    { "id": "oil", "name": "Fortune Sunlite Refined Sunflower Oil", "brand": "Fortune", "unit": "1 L", "category": "Oil & masala", "barcode": "8906007280272", "mrp": 175, "selling_price": 165, "unit_cost": 140, "stock": 31, "daily_sales": 3.1, "supplier_id": "kaveri", "target_days": 10, "batches": [[31, 240]], "description": "Light refined sunflower oil for everyday cooking, in a pouch." },
+    { "id": "atta", "name": "Aashirvaad Shudh Chakki Atta", "brand": "Aashirvaad", "unit": "2 kg", "category": "Rice, atta & dal", "barcode": "8901725121136", "mrp": 115, "selling_price": 112, "unit_cost": 98, "stock": 15, "daily_sales": 2.8, "supplier_id": "kaveri", "target_days": 7, "batches": [[15, 75]], "description": "Whole wheat flour ground the chakki way, for soft rotis." },
+    { "id": "salt", "name": "Tata Salt", "brand": "Tata", "unit": "1 kg", "category": "Oil & masala", "barcode": "8904043901015", "mrp": 28, "selling_price": 28, "unit_cost": 23, "stock": 40, "daily_sales": 3.5, "supplier_id": "kaveri", "target_days": 14, "batches": [[40, 600]], "description": "Vacuum-evaporated iodised salt." },
+    { "id": "tea", "name": "Tata Tea Premium", "brand": "Tata Tea", "unit": "200 g", "category": "Tea & coffee", "barcode": "8901052009275", "mrp": 125, "selling_price": 125, "unit_cost": 104, "stock": 20, "daily_sales": 1.8, "supplier_id": "city", "target_days": 14, "batches": [[20, 300]], "description": "Strong blended CTC tea leaves for a rich cup of chai." },
+    { "id": "bru", "name": "Bru Instant Coffee", "brand": "Bru", "unit": "50 g", "category": "Tea & coffee", "barcode": "8909106045439", "mrp": 175, "selling_price": 175, "unit_cost": 148, "stock": 10, "daily_sales": 0.6, "supplier_id": "metro", "target_days": 14, "batches": [[10, 365]], "description": "Instant coffee blended with chicory, in a glass jar." },
+    { "id": "nescafe", "name": "Nescafé Classic Instant Coffee", "brand": "Nescafé", "unit": "45 g", "category": "Tea & coffee", "barcode": "8901058016802", "mrp": 165, "selling_price": 165, "unit_cost": 140, "stock": 14, "daily_sales": 0.4, "supplier_id": "metro", "target_days": 14, "batches": [[14, 330]], "description": "100% pure instant coffee." },
+    { "id": "horlicks", "name": "Horlicks Health Drink", "brand": "Horlicks", "unit": "200 g", "category": "Tea & coffee", "barcode": "8901030979903", "mrp": 120, "selling_price": 120, "unit_cost": 100, "stock": 8, "daily_sales": 0.5, "supplier_id": "metro", "target_days": 14, "batches": [[8, 280]], "description": "Malted health drink powder to mix with milk." },
+    { "id": "coke", "name": "Coca-Cola", "brand": "Coca-Cola", "unit": "250 ml", "category": "Cold drinks & juices", "barcode": "8901764012914", "mrp": 20, "selling_price": 20, "unit_cost": 17, "stock": 36, "daily_sales": 10, "supplier_id": "city", "target_days": 5, "batches": [[36, 120]], "description": "Classic cola soft drink. Sells fastest when chilled." },
+    { "id": "thums-up", "name": "Thums Up", "brand": "Thums Up", "unit": "250 ml", "category": "Cold drinks & juices", "barcode": "8901764042911", "mrp": 20, "selling_price": 20, "unit_cost": 17, "stock": 30, "daily_sales": 6, "supplier_id": "city", "target_days": 5, "batches": [[30, 120]], "description": "Strong, fizzy cola with a spicy kick." },
+    { "id": "sprite", "name": "Sprite", "brand": "Sprite", "unit": "2.25 L", "category": "Cold drinks & juices", "barcode": "8901764032905", "mrp": 100, "selling_price": 100, "unit_cost": 84, "stock": 10, "daily_sales": 1.2, "supplier_id": "city", "target_days": 7, "batches": [[10, 120]], "description": "Clear lemon-lime soft drink, family bottle." },
+    { "id": "juice", "name": "Real Fruit Power Orange", "brand": "Real", "unit": "1 L", "category": "Cold drinks & juices", "barcode": "8901888006370", "mrp": 130, "selling_price": 130, "unit_cost": 108, "stock": 9, "daily_sales": 1.5, "supplier_id": "city", "target_days": 7, "batches": [[9, 5]], "description": "Orange fruit juice in a tetra pack. Refrigerate after opening." },
+    { "id": "maggi", "name": "Maggi 2-Minute Masala Noodles", "brand": "Maggi", "unit": "280 g (4 pack)", "category": "Instant food", "barcode": "8901058850680", "mrp": 56, "selling_price": 56, "unit_cost": 47, "stock": 40, "daily_sales": 6, "supplier_id": "city", "target_days": 7, "batches": [[40, 120]], "description": "Instant noodles with the classic masala tastemaker." },
+    { "id": "ketchup", "name": "Kissan Fresh Tomato Ketchup", "brand": "Kissan", "unit": "1 kg", "category": "Instant food", "barcode": "8901030699085", "mrp": 150, "selling_price": 145, "unit_cost": 122, "stock": 11, "daily_sales": 0.9, "supplier_id": "metro", "target_days": 14, "batches": [[11, 200]], "description": "Tomato ketchup made from fresh tomatoes, in a bottle." },
+    { "id": "dove", "name": "Dove Cream Beauty Bar", "brand": "Dove", "unit": "100 g", "category": "Personal care", "barcode": "8901030795589", "mrp": 65, "selling_price": 62, "unit_cost": 50, "stock": 38, "daily_sales": 1.2, "supplier_id": "metro", "target_days": 14, "batches": [[38, 700]], "description": "Moisturising beauty bar with ¼ moisturising cream." },
+    { "id": "clinic-plus", "name": "Clinic Plus Strength & Shine Shampoo", "brand": "Clinic Plus", "unit": "175 ml", "category": "Personal care", "barcode": "8901030937170", "mrp": 135, "selling_price": 130, "unit_cost": 108, "stock": 42, "daily_sales": 0.8, "supplier_id": "metro", "target_days": 14, "batches": [[42, 600]], "description": "Everyday shampoo with milk protein for stronger hair." },
+    { "id": "surf", "name": "Surf Excel Easy Wash Detergent Powder", "brand": "Surf Excel", "unit": "1 kg", "category": "Household", "barcode": "8909106025554", "mrp": 145, "selling_price": 145, "unit_cost": 120, "stock": 16, "daily_sales": 1.6, "supplier_id": "metro", "target_days": 10, "batches": [[16, 700]], "description": "Detergent powder for bucket and hand wash." },
+    { "id": "vim", "name": "Vim Dishwash Bar", "brand": "Vim", "unit": "300 g", "category": "Household", "barcode": "8909106000230", "mrp": 30, "selling_price": 30, "unit_cost": 25, "stock": 25, "daily_sales": 2.5, "supplier_id": "metro", "target_days": 10, "batches": [[25, 700]], "description": "Lemon dishwash bar that cuts grease." }
+  ],
+  "supplier_prices": [
+    { "id": "sp1", "product_id": "dahi", "supplier_id": "dairydirect", "unit_price": 64 },
+    { "id": "sp2", "product_id": "toor-dal", "supplier_id": "freshfarms", "unit_price": 128 },
+    { "id": "sp3", "product_id": "oil", "supplier_id": "freshfarms", "unit_price": 134 },
+    { "id": "sp4", "product_id": "lays-masala", "supplier_id": "metro", "unit_price": 7.9 },
+    { "id": "sp5", "product_id": "goodday", "supplier_id": "metro", "unit_price": 7.6 },
+    { "id": "sp6", "product_id": "coke", "supplier_id": "metro", "unit_price": 16 },
+    { "id": "sp7", "product_id": "surf", "supplier_id": "city", "unit_price": 114 },
+    { "id": "sp8", "product_id": "atta", "supplier_id": "freshfarms", "unit_price": 94 },
+    { "id": "sp9", "product_id": "basmati", "supplier_id": "freshfarms", "unit_price": 121 },
+    { "id": "sp10", "product_id": "milk", "supplier_id": "dairydirect", "unit_price": 25.5 },
+    { "id": "sp11", "product_id": "maggi", "supplier_id": "metro", "unit_price": 45.5 }
+  ],
+  "customers": [
+    { "id": "c1", "name": "Ramesh M.", "phone": "", "language": "kn", "balance": 1800, "days_overdue": 18, "usual_pay_days": 12, "total_purchases": 42000 },
+    { "id": "c2", "name": "Suresh P.", "phone": "", "language": "hi", "balance": 950, "days_overdue": 14, "usual_pay_days": 10, "total_purchases": 28500 },
+    { "id": "c3", "name": "Lakshmi K.", "phone": "", "language": "kn", "balance": 700, "days_overdue": 11, "usual_pay_days": 9, "total_purchases": 19200 },
+    { "id": "c4", "name": "Anita R.", "phone": "", "language": "en", "balance": 500, "days_overdue": 9, "usual_pay_days": 7, "total_purchases": 15600 },
+    { "id": "c5", "name": "Mohan S.", "phone": "", "language": "hi", "balance": 350, "days_overdue": 8, "usual_pay_days": 7, "total_purchases": 11400 },
+    { "id": "c6", "name": "Priya N.", "phone": "", "language": "kn", "balance": 620, "days_overdue": 6, "usual_pay_days": 8, "total_purchases": 22000 },
+    { "id": "c7", "name": "Venkat R.", "phone": "", "language": "kn", "balance": 1100, "days_overdue": 21, "usual_pay_days": 14, "total_purchases": 38000 },
+    { "id": "c8", "name": "Deepa S.", "phone": "", "language": "en", "balance": 280, "days_overdue": 5, "usual_pay_days": 7, "total_purchases": 9800 }
+  ],
+  "orders": [
+    { "id": "o1", "product_id": "kurkure", "supplier_id": "city", "quantity": 25, "unit_cost": 16.5, "total": 413, "status": "draft" }
+  ],
+  "transactions": [
+    { "id": "t1", "date": "m1-01", "description": "Shop rent", "amount": 12000, "type": "expense", "channel": "bank", "category": "rent" },
+    { "id": "t2", "date": "m1-01", "description": "Helper salary", "amount": 8000, "type": "expense", "channel": "cash", "category": "salary" },
+    { "id": "t3", "date": "m1-09", "description": "Electricity bill (BESCOM)", "amount": 2600, "type": "expense", "channel": "upi", "category": "utilities" },
+    { "id": "t4", "date": "m1-15", "description": "Carry bags and cleaning", "amount": 1400, "type": "expense", "channel": "cash", "category": "other" },
+    { "id": "t5", "date": "m1-12", "description": "Paid Kaveri Distributors", "amount": 38000, "type": "expense", "channel": "bank", "category": "supplier" },
+    { "id": "t6", "date": "m1-20", "description": "Paid City Wholesale", "amount": 26000, "type": "expense", "channel": "bank", "category": "supplier" },
+    { "id": "t7", "date": "m1-18", "description": "Khata collected", "amount": 6400, "type": "income", "channel": "upi", "category": "collection" },
+    { "id": "t8", "date": "m0-01", "description": "Shop rent", "amount": 12000, "type": "expense", "channel": "bank", "category": "rent" },
+    { "id": "t9", "date": "m0-01", "description": "Helper salary", "amount": 8000, "type": "expense", "channel": "cash", "category": "salary" },
+    { "id": "t10", "date": "m0-08", "description": "Electricity bill (BESCOM)", "amount": 2450, "type": "expense", "channel": "upi", "category": "utilities" },
+    { "id": "t11", "date": "m0-06", "description": "Paid Kaveri Distributors", "amount": 30000, "type": "expense", "channel": "bank", "category": "supplier" },
+    { "id": "t12", "date": "m0-10", "description": "Khata collected", "amount": 3900, "type": "income", "channel": "upi", "category": "collection" },
+    { "id": "t13", "date": "m0-11", "description": "Expired bread written off", "amount": 150, "type": "expense", "channel": "cash", "category": "wastage" }
+  ],
+  "network_shops": [
+    { "name": "Annapoorna Provisions", "owner_name": "Meena S.", "city": "Bengaluru", "address": "11th Main, Jayanagar 4th Block", "lat": 12.9259, "lng": 77.5936,
+      "products": [["milk", 180, 14], ["dahi", 45, 3], ["bread", 60, 4], ["toor-dal", 40, 3], ["coke", 90, 8], ["parle-g", 140, 10], ["atta", 30, 2]] },
+    { "name": "Shree Ganesh Kirana", "owner_name": "Prakash G.", "city": "Bengaluru", "address": "100 Feet Road, Indiranagar", "lat": 12.9784, "lng": 77.6408,
+      "products": [["lays-masala", 120, 9], ["kurkure", 80, 6], ["milk", 150, 16], ["oil", 45, 2], ["maggi", 70, 5], ["thums-up", 60, 5]] },
+    { "name": "Fresh Mart Mini", "owner_name": "Farhan A.", "city": "Bengaluru", "address": "5th Block, Koramangala", "lat": 12.9352, "lng": 77.6146,
+      "products": [["dahi", 40, 2.5], ["bread", 70, 5], ["juice", 30, 2], ["coke", 50, 9], ["lays-masala", 60, 8], ["toor-dal", 25, 2.5], ["butter", 30, 2]] }
+  ]
+}

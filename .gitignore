@@ -1,5 +1,12 @@
+# Dependencies: reinstalled with `npm install` in backend/
 node_modules/
-.env
+
+# Private keys: never pushed. backend/.env (no secrets) IS pushed.
+.env.local
+.env.*.local
+
+# Local test database (used only when Supabase is not set)
 data/
+
 *.log
 .DS_Store

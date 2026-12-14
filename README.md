@@ -32,24 +32,44 @@ DukaanFlow tells a kirana or small-shop owner what matters every morning: **how 
 - **Auth:** Google Identity Services. The server verifies the Google ID token and issues an httpOnly signed session cookie. Roles are `merchant` and `admin`.
 - **Maps:** Leaflet with OpenStreetMap tiles. No map API key or billing is needed, and the map loads only on screens that show one.
 
-## 1. Run locally
+## 1. Clone and run on any computer
 
-All commands run inside the `backend` folder:
+You need [Node.js](https://nodejs.org) 20 or newer and Git.
 
 ```powershell
-cd backend
+git clone https://github.com/BHARATH-G101/DukaanFlow-AI.git
+cd DukaanFlow-AI/backend
 npm install
-copy .env.example .env
 npm run dev
 ```
 
-Open http://localhost:4173. Locally you can use **demo sign-in** (no Google needed). Sign in with an address listed in `ADMIN_EMAILS` to get the admin console.
+Open http://localhost:4173 and use **demo sign-in** (no Google needed locally). Sign in as `admin@dukaanflow.local` to get the admin console. Tick **Start with sample data** when you create your shop to get a demo kirana store.
+
+### Where settings and keys go
+
+| File | Pushed to GitHub? | Use it for |
+|---|---|---|
+| `backend/.env` | **Yes** (the repo is public) | Shared defaults only: port, model names, admin emails, Google client ID. **Never a real key.** |
+| `backend/.env.local` | **No** (git-ignored) | Your private keys on this computer. Values here override `backend/.env`. |
+| Render dashboard → Environment | No | Keys for the hosted app. These override both files. |
+
+Create `backend/.env.local` on each computer you work on, for example:
+
+```
+GROQ_API_KEY=your-groq-key
+GEMINI_API_KEY=your-gemini-key
+SUPABASE_URL=https://your-project.supabase.co
+SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+SESSION_SECRET=any-long-random-text
+```
+
+If a key is ever pushed by mistake, revoke it at the provider and create a new one: deleting the file does not remove it from git history.
 
 ## 2. Supabase
 
 1. Create a project at supabase.com.
 2. Open **SQL Editor → New query**, paste [`backend/supabase/schema.sql`](backend/supabase/schema.sql) and click **Run**. It is safe to run again after an update; it only adds what is missing.
-3. Open **Project Settings → API** and copy the **Project URL** into `SUPABASE_URL` and the **service_role** key into `SUPABASE_SERVICE_ROLE_KEY`.
+3. Open **Project Settings → API** and copy the **Project URL** into `SUPABASE_URL` and the **service_role** key into `SUPABASE_SERVICE_ROLE_KEY`, in `backend/.env.local` (and in Render's Environment for the hosted app).
 
 Row Level Security is turned on with no public policies, so only the server can read the tables. Never put the service_role key in frontend code.
 
@@ -57,7 +77,7 @@ Row Level Security is turned on with no public policies, so only the server can 
 
 1. In Google Cloud Console, go to **APIs & Services → Credentials** and open your **OAuth 2.0 Client ID** (type *Web application*).
 2. Under **Authorized JavaScript origins**, add `http://localhost:4173`, `http://localhost` and your Render URL, for example `https://dukaanflow.onrender.com`.
-3. Put the client ID in `GOOGLE_CLIENT_ID` in `backend/.env`. No client secret is needed.
+3. Put the client ID in `GOOGLE_CLIENT_ID` in `backend/.env` (a client ID is not secret) and in Render's Environment. No client secret is needed.
 4. Put your own email in `ADMIN_EMAILS` to become an admin on first sign-in.
 
 ## 4. AI keys
@@ -65,11 +85,13 @@ Row Level Security is turned on with no public policies, so only the server can 
 - Groq: https://console.groq.com/keys → `GROQ_API_KEY`
 - Gemini: https://aistudio.google.com/apikey → `GEMINI_API_KEY`
 
+Put both in `backend/.env.local` and in Render's Environment, never in `backend/.env`.
+
 The model names can be changed with `GROQ_MODEL` and `GEMINI_MODEL` if a provider retires one.
 
 ## 5. Deploy on Render
 
-1. Push the whole `DUkaanFlow` folder (frontend and backend) to a GitHub repository. `.env`, `data/` and `node_modules/` are git-ignored.
+1. The code is in https://github.com/BHARATH-G101/DukaanFlow-AI. `backend/.env.local`, `backend/data/` and `node_modules/` are git-ignored; Render installs packages itself.
 2. In Render, go to **New → Blueprint**, pick the repository, and Render reads [`render.yaml`](render.yaml), which builds and starts the app from the `backend` folder; the server also serves the `frontend` folder.
 3. Fill in the secret values: `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GROQ_API_KEY` and `GEMINI_API_KEY`. `SESSION_SECRET` is generated for you.
 4. Add the Render URL to the Google OAuth **Authorized JavaScript origins**.
@@ -116,7 +138,8 @@ DUkaanFlow/
 │   ├── scripts/              make-icons.js (npm run icons), smoke-test.js (npm run check)
 │   ├── data/                 Local database file when Supabase is not set (git-ignored)
 │   ├── package.json
-│   └── .env.example          Copy to .env and fill in your keys
+│   ├── .env                  Shared settings, pushed (no secrets)
+│   └── .env.local            Your private keys, never pushed (you create it)
 ├── render.yaml               Render blueprint (builds from backend/)
 └── README.md
 ```

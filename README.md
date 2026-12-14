@@ -49,7 +49,7 @@ Open http://localhost:4173 and use **demo sign-in** (no Google needed locally). 
 
 | File | Pushed to GitHub? | Use it for |
 |---|---|---|
-| `backend/.env` | **Yes** (the repo is public) | Shared defaults only: port, model names, admin emails, Google client ID. **Never a real key.** |
+| `backend/.env` | **Yes** (readable by anyone with repo access) | Shared defaults only: port, model names, admin emails, Google client ID. **Never a real key.** |
 | `backend/.env.local` | **No** (git-ignored) | Your private keys on this computer. Values here override `backend/.env`. |
 | Render dashboard → Environment | No | Keys for the hosted app. These override both files. |
 

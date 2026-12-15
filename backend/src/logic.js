@@ -251,7 +251,7 @@ export function snapshot(raw) {
     }
   }
   const products = raw.products.map(p => ({ ...deriveProduct(p, ctx), series_14: series.get(p.id) || Array(14).fill(0) })).sort((a, b) => a.name.localeCompare(b.name));
-  const productById = Object.fromEntries(products.map(p => [p.id, p]));
+  const productById = Object.fromEntries([...(raw.removed_products || []), ...products].map(p => [p.id, p]));
 
   const suppliers = raw.suppliers.map(s => ({
     ...s,
@@ -378,6 +378,8 @@ export function snapshot(raw) {
     recent_sales: sales.filter(s => !s.summary).sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 15),
     reminders: [...raw.reminders].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 60),
     transactions: [...raw.transactions].sort((a, b) => String(b.date).localeCompare(String(a.date)) || String(b.created_at).localeCompare(String(a.created_at))).slice(0, 80),
+    archives: (raw.archives || []).filter(a => !a.restored_at && ['product', 'customer', 'shop'].includes(a.kind))
+      .sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 50).map(({ id, kind, label, created_at }) => ({ id, kind, label, created_at })),
     imports: [...raw.import_history].sort((a, b) => String(b.created_at).localeCompare(String(a.created_at))).slice(0, 10)
   };
 }

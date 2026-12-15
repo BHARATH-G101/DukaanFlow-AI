@@ -1,4 +1,5 @@
-import { state, $, $$, esc, inr, initials, api, toast, openModal, setRerender, setAuthLostHandler, cachedSnap, cacheSnap, clearCache, makeMap, dotIcon, getPosition, loadScript, reduceMotion, loadCart, I } from './lib.js';
+import { state, $, $$, esc, inr, initials, api, toast, openModal, setRerender, setAuthLostHandler, cachedSnap, cacheSnap, clearCache, makeMap, dotIcon, getPosition, reduceMotion, loadCart, I } from './lib.js';
+import { passwordField, showRecoveryCode, openAccount, setDemo } from './account.js';
 import { views, actions, chatHTML, mountChat, cartCount } from './views.js';
 
 const root = $('#root');
@@ -14,7 +15,7 @@ const NAV = [
 async function boot() {
   registerSW();
   setAuthLostHandler(message => {
-    state.user = null; state.snap = null; state.viewStore = null;
+    state.user = null; state.snap = null;
     clearCache();
     showLogin();
     if (message) toast(message, { error: true, ms: 6000 });
@@ -37,11 +38,12 @@ async function boot() {
 }
 
 async function enterApp() {
-  if (!state.user.store_id && state.user.role !== 'admin') return showOnboarding();
+  if (state.user.must_change_password) return showNewPassword();
+  if (!state.user.store_id) return state.user.role === 'admin' ? location.replace('/admin') : showOnboarding();
   if (state.user.store_id) {
     // Paint instantly from the last snapshot, then refresh in the background.
     const cached = cachedSnap(state.user.id);
-    if (cached?.plan) {
+    if (cached?.plan && cached.store.id === state.user.store_id) {
       state.snap = cached;
       loadCart();
       renderShell();
@@ -57,7 +59,7 @@ async function enterApp() {
 }
 
 async function refreshSnapshot() {
-  if (!state.user || (!state.user.store_id && !state.viewStore)) return;
+  if (!state.user?.store_id) return;
   try {
     state.snap = await api('/snapshot');
     cacheSnap();
@@ -78,7 +80,7 @@ function registerSW() {
 // ---------- alerts & phone notifications ----------
 const SEEN_KEY = 'df-seen-alerts';
 async function notifyNewAlerts() {
-  if (!state.snap || state.viewStore || !('Notification' in window) || Notification.permission !== 'granted') return;
+  if (!state.snap || !('Notification' in window) || Notification.permission !== 'granted') return;
   let seen;
   try { seen = new Set(JSON.parse(localStorage.getItem(SEEN_KEY) || '[]')); } catch { seen = new Set(); }
   const fresh = state.snap.alerts.filter(a => a.level !== 'info' && !seen.has(`${state.snap.today}:${a.id}`));
@@ -101,8 +103,13 @@ function alertsHTML() {
 const urgentCount = () => (state.snap?.alerts || []).filter(a => a.level !== 'info').length;
 
 // ---------- login ----------
-function showLogin() {
-  const c = state.config || {};
+const FORMS = {
+  signin: { title: 'Sign in', intro: 'Use the email or phone number you signed up with.', submit: 'Sign in', path: '/auth/login' },
+  signup: { title: 'Create your account', intro: 'One account for your shop, on all your devices.', submit: 'Create account', path: '/auth/signup' },
+  recover: { title: 'Forgot your password?', intro: 'Use the recovery code you saved when you signed up. If you lost it, ask your DukaanFlow admin to set a new password.', submit: 'Set new password', path: '/auth/recover' }
+};
+function showLogin(mode = 'signin') {
+  const f = FORMS[mode];
   root.innerHTML = `
   <main class="auth">
     <section class="auth-story">
@@ -122,44 +129,55 @@ function showLogin() {
     </section>
     <section class="auth-form">
       <div class="auth-card">
-        <div><h2>Sign in</h2><p class="muted" style="margin-top:6px">Use the Google account you run your shop with.</p></div>
-        ${c.googleClientId ? '<div class="gbtn-slot" id="gbtn"></div>' : '<p class="notice warn">Google sign-in needs GOOGLE_CLIENT_ID on the server. See the README.</p>'}
-        ${c.devLogin ? `
-          <div class="divider">or, on this computer only</div>
-          <form id="devLogin" class="stack" style="gap:12px">
-            <label class="field"><span>Your name</span><input class="input" name="name" value="Ravi Kumar" required></label>
-            <label class="field"><span>Email</span><input class="input" name="email" type="email" value="demo@dukaanflow.local" required><small>Use an address from ADMIN_EMAILS to sign in as an admin.</small></label>
-            <button class="btn btn-ghost">Continue with demo sign-in</button>
-          </form>` : ''}
-        <p class="dim" style="font-size:13px">Signing in creates your DukaanFlow account. Your shop data is visible only to you and the platform admins.</p>
+        ${mode === 'recover' ? '' : `<div class="segmented" role="group" aria-label="Sign in or create an account"><button type="button" data-mode="signin" aria-pressed="${mode === 'signin'}">Sign in</button><button type="button" data-mode="signup" aria-pressed="${mode === 'signup'}">Create account</button></div>`}
+        <div><h2>${f.title}</h2><p class="muted" style="margin-top:6px">${f.intro}</p></div>
+        <form id="authForm" class="stack" style="gap:14px" novalidate>
+          ${mode === 'signup' ? '<label class="field"><span>Your name</span><input class="input" name="name" autocomplete="name" maxlength="60" required></label>' : ''}
+          <label class="field"><span>Email or phone number</span><input class="input" name="login" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="120" required></label>
+          ${mode === 'recover' ? '<label class="field"><span>Recovery code</span><input class="input" name="code" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX-XXXX-XXXX" required></label>' : ''}
+          ${passwordField('password', mode === 'recover' ? 'New password' : 'Password', mode === 'signin' ? { autocomplete: 'current-password' } : { hint: 'At least 8 characters.' })}
+          ${mode === 'recover' ? '' : '<label class="check"><input type="checkbox" name="use_demo"><span><b>Use demo data</b><br><span class="muted" style="font-size:13px">Opens a sample shop with stock, sales and khata. Leave it empty to work in your own shop.</span></span></label>'}
+          <p class="form-error" role="alert"></p>
+          <button class="btn btn-primary">${f.submit}</button>
+        </form>
+        ${mode === 'signup' ? '<p class="dim" style="font-size:13px">Your shop data is private to your account. The platform admin can see shop totals and manage accounts.</p>' : `<div><button type="button" class="link-btn" data-mode="${mode === 'recover' ? 'signin' : 'recover'}">${mode === 'recover' ? 'Back to sign in' : 'Forgot your password?'}</button></div>`}
       </div>
     </section>
   </main>`;
-  if (c.googleClientId) mountGoogleButton(c.googleClientId);
-  $('#devLogin')?.addEventListener('submit', async e => {
+  $$('[data-mode]', root).forEach(b => b.addEventListener('click', () => showLogin(b.dataset.mode)));
+  submitAuth($('#authForm'), f.path);
+}
+
+// Shared by sign in, create account, forgot password and forced password change.
+function submitAuth(form, path) {
+  form.addEventListener('submit', async e => {
     e.preventDefault();
-    const body = Object.fromEntries(new FormData(e.target));
-    try { const r = await api('/auth/dev', { method: 'POST', body }); state.user = r.user; await enterApp(); }
-    catch (err) { toast(err.message, { error: true }); }
+    const btn = $('.btn-primary', form);
+    btn.disabled = true;
+    $('.form-error', form).textContent = '';
+    try {
+      const r = await api(path, { method: 'POST', body: Object.fromEntries(new FormData(form)) });
+      state.user = r.user;
+      if (r.recovery_code) await showRecoveryCode(r.recovery_code);
+      if (state.user.role === 'admin' && !state.user.must_change_password) return location.replace('/admin');
+      await enterApp();
+    } catch (err) {
+      $('.form-error', form).textContent = err.message;
+    } finally { btn.disabled = false; }
   });
 }
 
-async function mountGoogleButton(clientId) {
-  try {
-    await loadScript('https://accounts.google.com/gsi/client');
-    google.accounts.id.initialize({
-      client_id: clientId,
-      callback: async ({ credential }) => {
-        try { const r = await api('/auth/google', { method: 'POST', body: { credential } }); state.user = r.user; await enterApp(); }
-        catch (err) { toast(err.message, { error: true }); }
-      },
-      ux_mode: 'popup',
-      auto_select: false
-    });
-    google.accounts.id.renderButton($('#gbtn'), { theme: isDark() ? 'filled_black' : 'outline', size: 'large', shape: 'pill', text: 'continue_with', width: 320 });
-  } catch {
-    $('#gbtn').innerHTML = '<p class="notice warn">Google sign-in could not load. Check your connection.</p>';
-  }
+function showNewPassword() {
+  root.innerHTML = `
+  <main class="onboard"><form class="onboard-card" style="width:min(440px,100%)" id="newPassword" novalidate>
+    <div><h1>Choose your password</h1><p class="muted" style="margin-top:6px">The admin gave you a temporary password. Replace it with one only you know.</p></div>
+    <input type="text" name="username" autocomplete="username" value="${esc(state.user.email || state.user.phone)}" hidden>
+    ${passwordField('current', 'Temporary password', { autocomplete: 'current-password' })}
+    ${passwordField('password', 'New password', { hint: 'At least 8 characters.' })}
+    <p class="form-error" role="alert"></p>
+    <div class="view-actions"><button class="btn btn-primary">Save and continue</button><button type="button" class="btn btn-ghost" data-action="logout">Sign out</button></div>
+  </form></main>`;
+  submitAuth($('#newPassword'), '/account/password');
 }
 
 // ---------- onboarding ----------
@@ -185,7 +203,7 @@ function showOnboarding() {
         </div>
         <input type="hidden" name="lat"><input type="hidden" name="lng">
       </div>
-      <label class="check"><input type="checkbox" name="sample" checked><span><b>Start with sample data</b><br><span class="muted">Loads a demo kirana store (33 products, 60 days of sales, khata, suppliers) so you can explore. Turn off to start empty.</span></span></label>
+      <p class="muted" style="font-size:14px">Your shop starts empty. Want to look around first? You can switch demo data on at sign-in or in Store & location.</p>
       <p class="form-error" role="alert"></p>
       <div><button class="btn btn-primary">Create my shop</button></div>
     </form>
@@ -203,11 +221,10 @@ function showOnboarding() {
       try { const p = await getPosition(); marker.setLatLng([p.lat, p.lng]); map.setView([p.lat, p.lng], 16); setCoords(p); }
       catch (e) { toast(e.message, { error: true }); }
     });
-  }).catch(() => { $('#obMap').innerHTML = '<p class="empty">The map could not load. You can add the location later.</p>'; });
+  }).catch(() => { if ($('#obMap')) $('#obMap').innerHTML = '<p class="empty">The map could not load. You can add the location later.</p>'; });
   form.addEventListener('submit', async e => {
     e.preventDefault();
     const v = Object.fromEntries(new FormData(form));
-    v.sample = form.sample.checked;
     if (!v.lat) { delete v.lat; delete v.lng; }
     const btn = $('button.btn-primary', form);
     btn.disabled = true;
@@ -235,9 +252,6 @@ function parseRoute() {
 }
 function route() {
   const { name, param } = parseRoute();
-  const isAdmin = state.user?.role === 'admin';
-  if (name === 'admin' && isAdmin) return { name: 'admin', param };
-  if (!state.snap) return { name: isAdmin ? 'admin' : 'today', param: null };
   return STORE_ROUTES.includes(name) ? { name, param } : { name: 'today', param: null };
 }
 
@@ -248,7 +262,7 @@ function navLinks() {
   const groups = state.snap ? NAV : [];
   let html = groups.map(g => `<div class="nav-group">${g.group}</div>` + g.items.map(([id, label, icon]) =>
     `<a href="#/${id}" data-route="${id}">${icon}<span>${label}</span>${counts[id] ? `<span class="count ${id === 'buy' ? 'count-cart' : ''}">${counts[id]}</span>` : ''}</a>`).join('')).join('');
-  if (state.user.role === 'admin') html += `<div class="nav-group">Platform</div><a href="#/admin" data-route="admin">${I.admin}<span>Admin console</span></a>`;
+  if (state.user.role === 'admin') html += `<div class="nav-group">Platform</div><a href="/admin">${I.admin}<span>Admin page</span></a>`;
   return html;
 }
 const bellHTML = () => `${I.bell}${urgentCount() ? `<span class="bell-count">${urgentCount()}</span>` : ''}`;
@@ -265,7 +279,8 @@ function renderShell() {
       <div class="rail-foot">
         <div class="me">
           ${u.picture ? `<img class="avatar" src="${esc(u.picture)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc(initials(u.name))}</span>`}
-          <div class="who"><b>${esc(u.name)}</b><span>${u.role === 'admin' ? 'Admin' : 'Merchant'}</span></div>
+          <div class="who"><b>${esc(u.name)}</b><span>${u.role === 'admin' ? 'Admin' : 'Owner'}</span></div>
+          <button class="icon-btn" data-action="account" aria-label="Your account and password">${I.user}</button>
           <button class="icon-btn" data-action="theme" aria-label="Switch light or dark theme">${isDark() ? I.sun : I.moon}</button>
           <button class="icon-btn" data-action="logout" aria-label="Sign out">${I.logout}</button>
         </div>
@@ -276,11 +291,12 @@ function renderShell() {
         <a class="brand" href="#/today"><img src="/icons/icon.svg" alt="">DukaanFlow</a>
         <div style="display:flex;gap:4px">
           ${state.snap ? `<button class="icon-btn bell" data-action="alerts" aria-label="Alerts">${bellHTML()}</button>` : ''}
+          <button class="icon-btn" data-action="account" aria-label="Your account and password">${I.user}</button>
           <button class="icon-btn" data-action="theme" aria-label="Switch theme">${isDark() ? I.sun : I.moon}</button>
           <button class="icon-btn" data-action="logout" aria-label="Sign out">${I.logout}</button>
         </div>
       </header>
-      <div id="adminBanner"></div>
+      ${u.use_demo ? '<div class="admin-banner"><span>You are using demo data. Your own shop is kept separately.</span><button class="btn btn-sm btn-ghost" data-action="demo-off">Use my own shop</button></div>' : ''}
       <main class="view" id="view" tabindex="-1"></main>
     </div>
   </div>
@@ -314,9 +330,6 @@ function updateChrome(name) {
   $$('.bell').forEach(b => { b.innerHTML = bellHTML(); });
   const ab = $('#alertsBody');
   if (ab) ab.innerHTML = alertsHTML();
-  const banner = $('#adminBanner');
-  if (banner) banner.innerHTML = state.viewStore
-    ? `<div class="admin-banner"><span>Admin view: you are working inside ${esc(state.viewStoreName)}.</span><button class="btn btn-sm btn-ghost" data-action="exit-store">Back to my console</button></div>` : '';
 }
 
 let lastRoute = null;
@@ -335,7 +348,10 @@ function renderView(animate = true) {
   const changed = key !== lastRoute;
   lastRoute = key;
   if (animate && changed && !reduceMotion()) {
-    if (document.startViewTransition) document.startViewTransition(paint);
+    if (document.startViewTransition) {
+      const vt = document.startViewTransition(paint);
+      for (const p of [vt.ready, vt.finished, vt.updateCallbackDone]) p.catch(() => {}); // a newer page change may cut this one short
+    }
     else { paint(); el.classList.remove('enter'); void el.offsetWidth; el.classList.add('enter'); }
     window.scrollTo({ top: 0 });
   } else paint();
@@ -367,11 +383,11 @@ const coreActions = {
     try { localStorage.setItem('df-theme', next); } catch { /* ignore */ }
     $$('[data-action="theme"]').forEach(b => { b.innerHTML = next === 'dark' ? I.sun : I.moon; });
   },
+  'demo-off': () => setDemo(false),
   async logout() {
     await api('/auth/logout', { method: 'POST' }).catch(() => {});
-    try { google?.accounts?.id?.disableAutoSelect(); } catch { /* not loaded */ }
     clearCache();
-    Object.assign(state, { user: null, snap: null, viewStore: null, chat: [], brief: null, cart: [], bill: {} });
+    Object.assign(state, { user: null, snap: null, chat: [], brief: null, cart: [], bill: {} });
     location.hash = '';
     showLogin();
   },
@@ -394,31 +410,13 @@ const coreActions = {
   },
   more() {
     const links = [['buy', 'Buy stock', I.cart], ['orders', 'Orders', I.orders], ['money', 'Profit & cash', I.cash], ['reports', 'Reports', I.report], ['khata', 'Khata', I.khata], ['suppliers', 'Suppliers', I.suppliers], ['network', 'Shop network', I.network], ['import', 'Import', I.import], ['store', 'Store', I.store]];
-    if (state.user.role === 'admin') links.push(['admin', 'Admin', I.admin]);
     openModal({
       title: 'More', submit: null, cancel: 'Close',
       body: `<div class="sheet-links">${links.map(([id, l, ic]) => `<a href="#/${id}" data-close-modal>${ic}${l}</a>`).join('')}</div>`,
       onMount: (dlg, close) => $$('[data-close-modal]', dlg).forEach(a => a.addEventListener('click', () => close(null)))
     });
   },
-  async 'open-store'(el) {
-    state.viewStore = el.dataset.id;
-    state.viewStoreName = el.dataset.name;
-    try {
-      state.snap = await api('/snapshot');
-      state.brief = null; state.chat = []; state.bill = {};
-      loadCart();
-      location.hash = '#/today';
-      renderShell();
-    } catch (e) { state.viewStore = null; toast(e.message, { error: true }); }
-  },
-  async 'exit-store'() {
-    state.viewStore = null; state.viewStoreName = ''; state.brief = null; state.chat = []; state.bill = {};
-    state.snap = state.user.store_id ? await api('/snapshot') : null;
-    loadCart();
-    location.hash = '#/admin';
-    renderShell();
-  }
+  account() { return openAccount(); }
 };
 
 document.addEventListener('click', async ev => {

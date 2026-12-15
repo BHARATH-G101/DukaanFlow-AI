@@ -8,7 +8,7 @@ import seed from './seed.json' with { type: 'json' };
 import { createStore } from './store.js';
 import { snapshot, seedRows, emptyFinancials, inr, today, addDays, distanceKm } from './logic.js';
 import { ask, brief, report, writeReminder, templateReminder, aiStatus, LANGS } from './ai.js';
-import { authConfig, verifyGoogleCredential, upsertUser, setSession, clearSession, requireUser, requireAdmin, forgetUser } from './auth.js';
+import { signUp, signIn, activeStoreId, recoverAccount, changePassword, renewRecoveryCode, createOwner, updateOwner, ensureAdmins, publicUser, setSession, clearSession, requireUser, requireAdmin, forgetUser } from './auth.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const PORT = Number(process.env.PORT || 4173);
@@ -23,16 +23,16 @@ app.use((req, res, next) => {
   res.set({
     'X-Content-Type-Options': 'nosniff',
     'Referrer-Policy': 'strict-origin-when-cross-origin',
-    'Cross-Origin-Opener-Policy': 'same-origin-allow-popups',
+    'Cross-Origin-Opener-Policy': 'same-origin',
     'Permissions-Policy': 'geolocation=(self), microphone=(self), camera=(self)',
     'Content-Security-Policy': [
       "default-src 'self'",
-      "script-src 'self' https://accounts.google.com/gsi/client https://unpkg.com",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://accounts.google.com/gsi/style https://unpkg.com",
+      "script-src 'self' https://unpkg.com",
+      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com",
       "font-src 'self' https://fonts.gstatic.com",
-      "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://*.googleusercontent.com",
-      "connect-src 'self' https://accounts.google.com/gsi/",
-      "frame-src https://accounts.google.com/gsi/",
+      "img-src 'self' data: blob: https://*.tile.openstreetmap.org",
+      "connect-src 'self'",
+      "frame-src 'none'",
       "base-uri 'self'",
       "form-action 'self'"
     ].join('; ')
@@ -77,7 +77,7 @@ const normName = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').
 const CATEGORIES = ['sale', 'rent', 'salary', 'utilities', 'supplier', 'collection', 'wastage', 'other'];
 
 // Per-store snapshot cache, invalidated on every write through this server.
-const STORE_TABLES = ['suppliers', 'products', 'supplier_prices', 'batches', 'customers', 'orders', 'reminders', 'transactions', 'import_history'];
+const STORE_TABLES = ['suppliers', 'products', 'supplier_prices', 'batches', 'customers', 'orders', 'reminders', 'transactions', 'import_history', 'archives'];
 const cache = new Map();
 const versions = new Map();
 function invalidate(...storeIds) {
@@ -102,14 +102,16 @@ async function loadNetwork(storeId) {
 }
 async function loadRaw(storeId) {
   const since = addDays(today(), -190);
-  const [[store], sales, network, ...rows] = await Promise.all([
+  const [[store], sales, network, allProducts, ...rows] = await Promise.all([
     db.select('stores', { id: storeId }),
     db.select('sales', { store_id: storeId }, { gte: { date: since } }),
     loadNetwork(storeId),
+    db.select('products', { store_id: storeId }, { archived: true }),
     ...STORE_TABLES.map(t => db.select(t, { store_id: storeId }))
   ]);
   if (!store) throw fail(404, 'Store not found.');
-  const raw = { store, sales, network };
+  // Removed products keep their names in old orders and reports.
+  const raw = { store, sales, network, removed_products: allProducts.filter(p => p.deleted_at) };
   STORE_TABLES.forEach((t, i) => { raw[t] = rows[i]; });
   return raw;
 }
@@ -160,11 +162,25 @@ function aiLimit(req, res, next) {
   next();
 }
 
+// The app only takes data when it can keep it. A hosted server's disk is wiped on every
+// deploy and restart, so in production the local file is refused: Supabase must be connected.
+let ready = null;
+function databaseReady() {
+  ready ||= (async () => {
+    if (db.kind === 'local' && isProd && process.env.ALLOW_LOCAL_STORAGE !== 'true') {
+      throw fail(503, 'No permanent database is connected, so nothing could be saved safely. Add SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY in your host\'s environment settings, then redeploy.', { code: 'DATABASE' });
+    }
+    await db.verify();
+    await ensureAdmins(db).catch(e => console.error('[auth] Admin account not created:', e.message));
+    await ensureDemoNetwork().catch(e => console.warn('[demo network]', e.message));
+  })().catch(e => { ready = null; throw e; }); // try again on the next request
+  return ready;
+}
+
 const auth = requireUser(db);
-// Resolves which store a request acts on. Admins may act on any store with the x-store-id header.
+// Every shop request acts on the signed-in person's own shop, and only that one.
 async function withStore(req, res, next) {
-  const requested = req.get('x-store-id');
-  const storeId = req.user.role === 'admin' && requested ? requested : req.user.store_id;
+  const storeId = activeStoreId(req.user);
   if (!storeId) return res.status(409).json({ error: 'Set up your store first.', code: 'NO_STORE' });
   const [store] = await db.select('stores', { id: storeId });
   if (!store) return res.status(404).json({ error: 'Store not found.', code: 'NO_STORE' });
@@ -176,33 +192,47 @@ const api = express.Router();
 
 // ---------- public ----------
 api.get('/health', (req, res) => res.json({ ok: true, storage: db.kind, ai: aiStatus() }));
-api.get('/config', (req, res) => res.json({ ...authConfig, ai: aiStatus(), storage: db.kind, languages: LANGS }));
+api.get('/config', (req, res) => res.json({ ai: aiStatus(), storage: db.kind, languages: LANGS }));
+api.use(async (req, res, next) => { await databaseReady(); next(); });
 
-api.post('/auth/google', async (req, res) => {
-  const profile = await verifyGoogleCredential(str(req.body.credential, 'Credential', { max: 5000 }));
-  const user = await upsertUser(db, profile);
-  if (user.status === 'blocked') return res.status(403).json({ error: 'Your account has been blocked by an admin.' });
+const startSession = (res, { user, recoveryCode }, status = 200) => {
   forgetUser(user.id);
-  setSession(res, user.id);
-  res.json({ user });
-});
+  setSession(res, user);
+  res.status(status).json({ user: publicUser(user), ...(recoveryCode ? { recovery_code: recoveryCode } : {}) });
+};
+// Opens the account's demo shop, creating it the first time. It stays on until it is turned off in settings.
+async function openDemo(user) {
+  if (user.role === 'admin') return user; // admins work on the admin page
+  if (!user.demo_store_id) {
+    await createShop(user, { name: 'Sri Lakshmi Stores (demo)', owner_name: user.name, city: 'Bengaluru', address: '8th Cross, Malleswaram', lat: 12.9988, lng: 77.5713, is_trial: true }, true, 'demo_store_id');
+  }
+  return db.update('users', user.id, { use_demo: true });
+}
+// The tick box turns demo data on. Leaving it empty never turns it off: that is done in settings.
+const withDemo = async (user, body) => (body?.use_demo && !user.must_change_password ? openDemo(user) : user);
 
-api.post('/auth/dev', async (req, res) => {
-  if (!authConfig.devLogin) return res.status(404).json({ error: 'Not available.' });
-  const email = str(req.body.email || 'demo@dukaanflow.local', 'Email', { max: 120 }).toLowerCase();
-  const user = await upsertUser(db, { email, name: str(req.body.name || 'Demo Merchant', 'Name', { max: 60 }), picture: null });
-  forgetUser(user.id);
-  setSession(res, user.id);
-  res.json({ user });
+api.post('/auth/signup', async (req, res) => {
+  const { user, recoveryCode } = await signUp(db, req.body || {}, req.ip);
+  startSession(res, { user: await withDemo(user, req.body), recoveryCode }, 201);
 });
-
+api.post('/auth/login', async (req, res) => startSession(res, { user: await withDemo(await signIn(db, req.body || {}, req.ip), req.body) }));
+api.post('/auth/recover', async (req, res) => startSession(res, await recoverAccount(db, req.body || {}, req.ip)));
 api.post('/auth/logout', (req, res) => { clearSession(res); res.json({ ok: true }); });
 
 // ---------- signed-in ----------
 api.get('/me', auth, async (req, res) => {
-  const [store] = req.user.store_id ? await db.select('stores', { id: req.user.store_id }) : [];
-  res.json({ user: req.user, store: store || null });
+  const storeId = activeStoreId(req.user);
+  const [store] = storeId ? await db.select('stores', { id: storeId }) : [];
+  res.json({ user: publicUser(req.user), store: store || null });
 });
+api.post('/account/password', auth, async (req, res) => startSession(res, { user: await changePassword(db, req.user, req.body || {}, req.ip) }));
+// Switches between the account's own shop and its demo shop.
+api.post('/account/demo', auth, async (req, res) => {
+  const user = req.body?.on ? await openDemo(req.user) : await db.update('users', req.user.id, { use_demo: false });
+  forgetUser(user.id);
+  res.json({ user: publicUser(user) });
+});
+api.post('/account/recovery-code', auth, async (req, res) => res.json({ recovery_code: await renewRecoveryCode(db, req.user, req.body || {}, req.ip) }));
 
 const storeFields = body => {
   const out = {};
@@ -225,7 +255,6 @@ const storeFields = body => {
 
 const SEED_TABLES = ['suppliers', 'products', 'batches', 'sales', 'supplier_prices', 'customers', 'orders', 'transactions'];
 async function fillStore(storeId, withSample) {
-  for (const t of [...STORE_TABLES, 'sales']) await db.removeWhere(t, { store_id: storeId });
   if (!withSample) return emptyFinancials();
   const rows = seedRows(seed, storeId);
   for (const t of SEED_TABLES) await db.insert(t, rows[t]);
@@ -249,16 +278,20 @@ async function ensureDemoNetwork() {
   console.log('Created demo neighbour shops for the shop network.');
 }
 
+async function createShop(user, fields, sample, slot = 'store_id') {
+  const id = randomUUID();
+  await db.insert('stores', { id, owner_id: user.id, created_at: now(), language: 'en', is_demo: false, is_trial: false, network_opt_in: true, ...emptyFinancials(), ...fields });
+  await db.update('stores', id, await fillStore(id, sample));
+  await db.update('users', user.id, { [slot]: id });
+  forgetUser(user.id);
+  return id;
+}
+
 api.post('/stores', auth, async (req, res) => {
   if (req.user.store_id) return res.status(409).json({ error: 'You already have a store.' });
   const fields = storeFields(req.body);
   if (!fields.name) throw fail(400, 'Store name is required.');
-  const id = randomUUID();
-  await db.insert('stores', { id, owner_id: req.user.id, created_at: now(), language: 'en', is_demo: false, network_opt_in: true, ...emptyFinancials(), ...fields });
-  const financials = await fillStore(id, Boolean(req.body.sample));
-  await db.update('stores', id, financials);
-  await db.update('users', req.user.id, { store_id: id });
-  forgetUser(req.user.id);
+  const id = await createShop(req.user, fields, Boolean(req.body.sample));
   res.status(201).json({ snapshot: await loadSnapshot(id) });
 });
 
@@ -273,9 +306,40 @@ s.patch('/store', async (req, res) => {
 });
 
 s.post('/store/reset', async (req, res) => {
+  await archiveShopData(req.store, 'Shop data before a fresh start');
   const financials = await fillStore(req.store.id, req.body.sample !== false);
   await db.update('stores', req.store.id, financials);
-  await respond(res, req.store.id, { message: 'Store data reset.' });
+  await respond(res, req.store.id, { message: 'Done. Your earlier data is kept under Removed items.' });
+});
+
+// ---------- archive: removed things are kept and can be brought back ----------
+const SHOP_DATA = ['suppliers', 'products', 'supplier_prices', 'batches', 'sales', 'customers', 'orders', 'reminders', 'transactions', 'import_history'];
+async function archive(storeId, kind, label, targets, data = {}) {
+  const id = randomUUID();
+  await db.insert('archives', { id, store_id: storeId, kind, label, data, created_at: now(), restored_at: null });
+  for (const [table, match] of targets) await db.archiveWhere(table, { store_id: storeId, ...match }, id);
+}
+const archiveShopData = (store, label) => archive(store.id, 'shop', label, SHOP_DATA.map(t => [t, {}]),
+  { cash_available: store.cash_available, upcoming_expenses: store.upcoming_expenses, operating_buffer: store.operating_buffer });
+
+s.post('/archives/:id/restore', async (req, res) => {
+  const a = await owned('archives', req.params.id, req.store.id);
+  if (a.restored_at) throw fail(400, 'This was already brought back.');
+  if (a.kind === 'shop') {
+    await archiveShopData(req.store, 'Shop data before bringing back an earlier copy');
+    await db.update('stores', req.store.id, a.data);
+  }
+  for (const t of SHOP_DATA) await db.restoreArchive(t, a.id);
+  await db.update('archives', a.id, { restored_at: now() });
+  await respond(res, req.store.id, { message: `${a.label} is back.` });
+});
+
+// Everything stored for this shop, removed items included, as one file the owner can keep.
+s.get('/backup', async (req, res) => {
+  const tables = [...SHOP_DATA, 'archives'];
+  const rows = await Promise.all(tables.map(t => db.select(t, { store_id: req.store.id }, { archived: true })));
+  const [asked, received] = await Promise.all([db.select('shop_requests', { from_store_id: req.store.id }), db.select('shop_requests', { to_store_id: req.store.id })]);
+  res.json({ app: 'DukaanFlow', exported_at: now(), store: req.store, ...Object.fromEntries(tables.map((t, i) => [t, rows[i]])), shop_requests: [...asked, ...received] });
 });
 
 // ---------- products ----------
@@ -283,6 +347,7 @@ const imageField = v => {
   const sv = String(v ?? '').trim();
   if (!sv) return null;
   if (sv.length > 400_000) throw fail(400, 'That image is too large. Use one under 300 KB.');
+  if (/^art:[a-z0-9-]{3,40}$/.test(sv)) return sv; // a built-in picture
   if (!/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(sv) && !/^https:\/\/[^\s"'<>]+$/.test(sv)) throw fail(400, 'Use a JPEG, PNG or WebP image.');
   return sv;
 };
@@ -329,10 +394,9 @@ s.patch('/products/:id', async (req, res) => {
   await respond(res, req.store.id, { message: 'Product saved.' });
 });
 s.delete('/products/:id', async (req, res) => {
-  await owned('products', req.params.id, req.store.id);
-  await db.removeWhere('batches', { store_id: req.store.id, product_id: req.params.id });
-  await db.remove('products', req.params.id);
-  await respond(res, req.store.id, { message: 'Product removed.' });
+  const p = await owned('products', req.params.id, req.store.id);
+  await archive(req.store.id, 'product', p.name, [['products', { id: p.id }], ['batches', { product_id: p.id }]]);
+  await respond(res, req.store.id, { message: `${p.name} moved to Removed items.` });
 });
 // Add stock with an expiry date (a new batch).
 s.post('/products/:id/batches', async (req, res) => {
@@ -546,10 +610,9 @@ s.patch('/customers/:id', async (req, res) => {
   await respond(res, req.store.id, { message: 'Customer saved.' });
 });
 s.delete('/customers/:id', async (req, res) => {
-  await owned('customers', req.params.id, req.store.id);
-  await db.removeWhere('reminders', { store_id: req.store.id, customer_id: req.params.id });
-  await db.remove('customers', req.params.id);
-  await respond(res, req.store.id, { message: 'Customer removed.' });
+  const c = await owned('customers', req.params.id, req.store.id);
+  await archive(req.store.id, 'customer', c.name, [['customers', { id: c.id }], ['reminders', { customer_id: c.id }]]);
+  await respond(res, req.store.id, { message: `${c.name} moved to Removed items.` });
 });
 s.post('/customers/:id/payment', async (req, res) => {
   const c = await owned('customers', req.params.id, req.store.id);
@@ -685,7 +748,7 @@ s.post('/imports', async (req, res) => {
       const expiry = isoDate(r.expiry_date, `${line(i)} expiry_date`, { required: false });
       ops.push(async () => {
         await db.update('products', p.id, patch);
-        await db.removeWhere('batches', { store_id: req.store.id, product_id: p.id });
+        await archive(req.store.id, 'stock_count', `${p.name}: batches before a stock count`, [['batches', { product_id: p.id }]]);
         if (stock > 0) await db.insert('batches', { id: randomUUID(), store_id: req.store.id, product_id: p.id, quantity: stock, expiry_date: expiry, received_at: today(), created_at: now() });
       });
     } else {
@@ -727,20 +790,22 @@ s.patch('/reminders/:id', async (req, res) => {
   await respond(res, req.store.id);
 });
 s.delete('/reminders/:id', async (req, res) => {
-  await owned('reminders', req.params.id, req.store.id);
-  await db.remove('reminders', req.params.id);
+  const r = await owned('reminders', req.params.id, req.store.id);
+  await archive(req.store.id, 'reminder', `Reminder for ${r.customer_name}`, [['reminders', { id: r.id }]]);
   await respond(res, req.store.id);
 });
 
 // ---------- shop network: ask nearby shops for one item ----------
 // Other shops only ever see the single item asked about, never anyone's full stock.
+// An owner's demo shop only ever meets the built-in demo neighbours, never a real shop or its phone number.
+const canTrade = (mine, other) => other.id !== mine.id && other.network_opt_in && !other.is_trial && (!mine.is_trial || other.is_demo);
 s.get('/network/search', async (req, res) => {
   if (!req.store.network_opt_in) throw fail(403, 'Turn on the shop network in Store & location to ask nearby shops.');
   const mine = req.query.product_id ? await owned('products', req.query.product_id, req.store.id) : null;
   const query = mine ? mine.name : str(req.query.q, 'Item name', { max: 80 });
   const key = normName(query);
   if (key.length < 3) throw fail(400, 'Type at least 3 letters of the item name.');
-  const shops = (await db.select('stores')).filter(st => st.id !== req.store.id && st.network_opt_in);
+  const shops = (await db.select('stores')).filter(st => canTrade(req.store, st));
   const results = [];
   for (const shop of shops) {
     const products = await db.select('products', { store_id: shop.id });
@@ -762,7 +827,7 @@ s.get('/network/search', async (req, res) => {
 s.post('/network/requests', async (req, res) => {
   if (!req.store.network_opt_in) throw fail(403, 'Turn on the shop network in Store & location first.');
   const [target] = await db.select('stores', { id: String(req.body.to_store_id) });
-  if (!target || target.id === req.store.id || !target.network_opt_in) throw fail(404, 'That shop is not on the network.');
+  if (!target || !canTrade(req.store, target)) throw fail(404, 'That shop is not on the network.');
   const [theirs] = await db.select('products', { id: String(req.body.to_product_id), store_id: target.id });
   if (!theirs) throw fail(404, 'That shop no longer has this item.');
   const mine = req.body.product_id ? await owned('products', req.body.product_id, req.store.id) : null;
@@ -856,15 +921,17 @@ s.post('/ai/reminder', aiLimit, async (req, res) => {
 const admin = express.Router();
 admin.use(auth, requireAdmin);
 admin.get('/overview', async (req, res) => {
-  const [users, stores] = await Promise.all([db.select('users'), db.select('stores')]);
+  const [allUsers, allStores] = await Promise.all([db.select('users'), db.select('stores')]);
+  const users = allUsers;
+  const stores = allStores.filter(st => !st.is_trial); // owners' demo shops are not real shops
   const storeRows = [];
   for (const st of stores) {
     const snap = await loadSnapshot(st.id);
     const owner = users.find(u => u.id === st.owner_id);
     const month = snap.months[snap.months.length - 1];
     storeRows.push({
-      id: st.id, name: st.name, city: st.city, address: st.address, lat: st.lat, lng: st.lng, created_at: st.created_at, is_demo: Boolean(st.is_demo),
-      owner_name: owner?.name || st.owner_name || '—', owner_email: owner?.email || (st.is_demo ? 'Demo shop' : '—'),
+      id: st.id, name: st.name, city: st.city, address: st.address, phone: st.phone, lat: st.lat, lng: st.lng, created_at: st.created_at, is_demo: Boolean(st.is_demo),
+      owner_name: owner?.name || st.owner_name || '—', owner_email: owner?.email || owner?.phone || (st.is_demo ? 'Demo shop' : '—'),
       health: snap.metrics.health, cash: snap.metrics.cash_available, safe_to_spend: snap.metrics.safe_to_spend,
       overdue_total: snap.metrics.overdue_total, reorder_count: snap.metrics.reorder_count, alerts: snap.alerts.filter(a => a.level === 'critical').length,
       month_revenue: month.revenue, month_net: month.net_profit, products: snap.products.length, customers: snap.customers.length
@@ -880,20 +947,33 @@ admin.get('/overview', async (req, res) => {
       avg_health: real.length ? Math.round(real.reduce((t, r) => t + r.health, 0) / real.length) : 0
     },
     stores: storeRows,
-    users: users.map(u => ({ id: u.id, email: u.email, name: u.name, picture: u.picture, role: u.role, status: u.status, store_id: u.store_id, created_at: u.created_at, last_login_at: u.last_login_at }))
+    users: users.map(publicUser)
       .sort((a, b) => String(b.last_login_at).localeCompare(String(a.last_login_at)))
   });
 });
-admin.patch('/users/:id', async (req, res) => {
-  if (req.params.id === req.user.id) throw fail(400, 'You cannot change your own role or status.');
-  const [target] = await db.select('users', { id: req.params.id });
-  if (!target) throw fail(404, 'User not found.');
-  const patch = {};
-  if ('role' in req.body) patch.role = oneOf(req.body.role, 'Role', ['merchant', 'admin']);
-  if ('status' in req.body) patch.status = oneOf(req.body.status, 'Status', ['active', 'blocked']);
-  const user = await db.update('users', target.id, patch);
-  forgetUser(target.id);
-  res.json({ user, message: `${user.name} updated.` });
+const shopDetails = body => {
+  const fields = storeFields(body || {});
+  return Object.fromEntries(['name', 'city', 'address', 'phone'].filter(k => k in fields).map(k => [k, fields[k]]));
+};
+async function owner(id) {
+  const [user] = await db.select('users', { id });
+  if (!user) throw fail(404, 'Owner not found.');
+  if (user.role === 'admin') throw fail(403, 'Admin accounts are set in the server settings, not here.');
+  return user;
+}
+admin.post('/owners', async (req, res) => {
+  const { user, password } = await createOwner(db, req.body || {});
+  res.status(201).json({ user: publicUser(user), password, message: `${user.name} added.` });
+});
+admin.patch('/owners/:id', async (req, res) => {
+  const target = await owner(req.params.id);
+  const shop = shopDetails(req.body?.shop); // checked before anything is saved
+  const { user, password } = await updateOwner(db, target, req.body || {});
+  if (user.store_id && Object.keys(shop).length) {
+    await db.update('stores', user.store_id, shop);
+    invalidate(user.store_id);
+  }
+  res.json({ user: publicUser(user), password, message: `${user.name} saved.` });
 });
 api.use('/admin', admin);
 api.use(s); // store routes after admin, so admin paths never hit the store middleware
@@ -911,6 +991,7 @@ app.use(express.static(pub, {
     else res.setHeader('Cache-Control', 'no-cache');
   }
 }));
+app.get('/admin', (req, res) => res.sendFile(path.join(pub, 'admin.html'), { headers: { 'Cache-Control': 'no-cache' } }));
 app.get('/{*path}', (req, res) => res.sendFile(path.join(pub, 'index.html')));
 
 // Errors
@@ -922,7 +1003,7 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: status >= 500 && !err.status ? 'Something went wrong on the server.' : err.message, ...(err.extra || {}) });
 });
 
-await ensureDemoNetwork().catch(e => console.warn('[demo network]', e.message));
+await databaseReady().catch(e => console.error('[database]', e.message));
 app.listen(PORT, '0.0.0.0', () => {
-  console.log(`DukaanFlow running at http://localhost:${PORT}  (storage: ${db.kind}, groq: ${aiStatus().groq}, gemini: ${aiStatus().gemini}, google login: ${Boolean(authConfig.googleClientId)}, ${isProd ? 'production' : 'development'})`);
+  console.log(`DukaanFlow running at http://localhost:${PORT}  (storage: ${db.kind}, groq: ${aiStatus().groq}, gemini: ${aiStatus().gemini}, ${isProd ? 'production' : 'development'})`);
 });

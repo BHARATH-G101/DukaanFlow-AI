@@ -6,8 +6,13 @@
 
 create table if not exists public.users (
   id text primary key,
-  email text not null unique,
+  email text unique,
+  phone text unique,
   name text not null,
+  password_hash text,
+  recovery_hash text,
+  token_version int not null default 1,
+  must_change_password boolean not null default false,
   picture text,
   role text not null default 'merchant' check (role in ('merchant', 'admin')),
   status text not null default 'active' check (status in ('active', 'blocked')),
@@ -15,6 +20,18 @@ create table if not exists public.users (
   created_at timestamptz not null default now(),
   last_login_at timestamptz
 );
+
+-- Accounts sign in with an email or a phone number, plus a password (stored as a salted hash).
+alter table public.users alter column email drop not null;
+alter table public.users add column if not exists phone text;
+alter table public.users add column if not exists password_hash text;
+alter table public.users add column if not exists recovery_hash text;
+alter table public.users add column if not exists token_version int not null default 1;
+alter table public.users add column if not exists must_change_password boolean not null default false;
+-- Each account may also have a separate demo shop; use_demo says which one is open.
+alter table public.users add column if not exists demo_store_id text;
+alter table public.users add column if not exists use_demo boolean not null default false;
+create unique index if not exists users_phone_idx on public.users(phone);
 
 create table if not exists public.stores (
   id text primary key,
@@ -39,6 +56,7 @@ create table if not exists public.stores (
 alter table public.stores add column if not exists network_opt_in boolean not null default true;
 alter table public.stores add column if not exists is_demo boolean not null default false;
 alter table public.stores add column if not exists upi_id text;
+alter table public.stores add column if not exists is_trial boolean not null default false;
 
 alter table public.users drop constraint if exists users_store_fk;
 alter table public.users add constraint users_store_fk foreign key (store_id) references public.stores(id) on delete set null;
@@ -211,8 +229,18 @@ create table if not exists public.shop_requests (
   completed_at timestamptz
 );
 
--- Old table from the first version; no longer used.
-drop table if exists public.cashflow_weeks;
+-- One row per thing an owner removed, so it can be brought back.
+create table if not exists public.archives (
+  id text primary key,
+  store_id text not null references public.stores(id) on delete cascade,
+  kind text not null,
+  label text not null,
+  data jsonb not null default '{}',
+  created_at timestamptz not null default now(),
+  restored_at timestamptz
+);
+create index if not exists archives_store_idx on public.archives(store_id);
+alter table public.archives enable row level security;
 
 -- Every store-scoped query filters on store_id.
 create index if not exists suppliers_store_idx on public.suppliers(store_id);
@@ -256,3 +284,32 @@ alter table public.reminders enable row level security;
 alter table public.transactions enable row level security;
 alter table public.import_history enable row level security;
 alter table public.shop_requests enable row level security;
+
+-- Nothing is ever erased. The app marks rows as removed (deleted_at) instead of deleting them,
+-- and Postgres itself refuses DELETE and TRUNCATE on these tables, even from the dashboard.
+create or replace function public.dukaanflow_keep_data() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  raise exception 'DukaanFlow keeps all data: % on % is blocked.', tg_op, tg_table_name;
+end;
+$$;
+
+do $$
+declare t text;
+begin
+  foreach t in array array['users', 'stores', 'suppliers', 'products', 'batches', 'supplier_prices', 'customers', 'sales',
+    'orders', 'reminders', 'transactions', 'import_history', 'shop_requests', 'archives']
+  loop
+    execute format('alter table public.%I add column if not exists deleted_at timestamptz', t);
+    execute format('alter table public.%I add column if not exists archive_id text', t);
+    execute format('create index if not exists %I on public.%I(archive_id) where archive_id is not null', t || '_archive_idx', t);
+    execute format('drop trigger if exists keep_rows on public.%I', t);
+    execute format('create trigger keep_rows before delete on public.%I for each row execute function public.dukaanflow_keep_data()', t);
+    execute format('drop trigger if exists keep_table on public.%I', t);
+    execute format('create trigger keep_table before truncate on public.%I for each statement execute function public.dukaanflow_keep_data()', t);
+  end loop;
+end;
+$$;
+
+-- Make the new columns visible to the API at once.
+notify pgrst, 'reload schema';

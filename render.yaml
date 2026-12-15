@@ -16,9 +16,9 @@ services:
         value: 22.12.0
       - key: SESSION_SECRET
         generateValue: true
-      - key: GOOGLE_CLIENT_ID
-        sync: false
       - key: ADMIN_EMAILS
+        sync: false
+      - key: ADMIN_PASSWORD
         sync: false
       - key: SUPABASE_URL
         sync: false
@@ -27,8 +27,8 @@ services:
       - key: GROQ_API_KEY
         sync: false
       - key: GROQ_MODEL
-        value: llama-3.3-70b-versatile
+        value: openai/gpt-oss-120b
       - key: GEMINI_API_KEY
         sync: false
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-3.8-flash

@@ -1,26 +1,16 @@
 // Shared view components.
 import { state, esc, inr, plural, I } from './lib.js';
+import { productArt } from './art.js';
 
 export const S = () => state.snap;
 export const M = () => state.snap.metrics;
 export const findProduct = id => S().products.find(p => p.id === id);
 export const findCustomer = id => S().customers.find(c => c.id === id);
 
-// ---------- product thumbnail ----------
-// Product images are paused for now: products show a category tile.
-// To switch the doodle illustrations back on, return productArt(p) from './art.js' here.
-const CATEGORY_ICON = {
-  'dairy & bread': '🥛', snacks: '🍿', biscuits: '🍪', 'rice, atta & dal': '🌾', 'oil & masala': '🫙',
-  'tea & coffee': '☕', 'cold drinks & juices': '🥤', 'instant food': '🍜', 'personal care': '🧴', household: '🧽'
-};
-const CATEGORY_TINT = {
-  'dairy & bread': '#E8F1FF', snacks: '#FFEBDD', biscuits: '#FFF1D6', 'rice, atta & dal': '#F6EEDC', 'oil & masala': '#FFF6CC',
-  'tea & coffee': '#F1E6DC', 'cold drinks & juices': '#FFE3E3', 'instant food': '#FFF4C2', 'personal care': '#F3E6FA', household: '#E2F1FA'
-};
+// ---------- product picture ----------
 export function productThumb(p, size = 'md') {
-  if (p.image_url) return `<span class="thumb thumb-${size}"><img src="${esc(p.image_url)}" alt="" loading="lazy" decoding="async"></span>`;
-  const cat = String(p.category || '').toLowerCase();
-  return `<span class="thumb thumb-${size}" style="background:${CATEGORY_TINT[cat] || '#EAF4EE'}" aria-hidden="true">${CATEGORY_ICON[cat] || '📦'}</span>`;
+  const own = p.image_url && !String(p.image_url).startsWith('art:');
+  return `<span class="thumb thumb-${size}" aria-hidden="true">${own ? `<img src="${esc(p.image_url)}" alt="" loading="lazy" decoding="async">` : productArt({ ...p, name: p.name || p.product_name })}</span>`;
 }
 
 // ---------- status ----------

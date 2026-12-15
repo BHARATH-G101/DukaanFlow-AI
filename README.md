@@ -1,6 +1,6 @@
 # DukaanFlow: AI business copilot for small merchants
 
-DukaanFlow tells a kirana or small-shop owner what matters every morning: **how much cash is safe to spend**, **how much is safe to order** (and exactly what), **what is expiring**, **what sells fastest**, **who to collect from**, and **whether the month is making a profit**. It records sales, places orders with sellers from a cart, and lets shops borrow single items from nearby shops. The app is an installable PWA (Android APK via PWABuilder) with Google sign-in, multiple shops, an admin console, store locations on a map, phone alerts, and an AI advisor in five Indian languages.
+DukaanFlow tells a kirana or small-shop owner what matters every morning: **how much cash is safe to spend**, **how much is safe to order** (and exactly what), **what is expiring**, **what sells fastest**, **who to collect from**, and **whether the month is making a profit**. It records sales, places orders with sellers from a cart, and lets shops borrow single items from nearby shops. The app is an installable PWA (Android APK via PWABuilder) with email or phone + password sign-in, multiple shops, a separate admin page, store locations on a map, phone alerts, and an AI advisor in five Indian languages.
 
 ## Features
 
@@ -20,16 +20,16 @@ DukaanFlow tells a kirana or small-shop owner what matters every morning: **how 
 | **Suppliers** | Margin-leak finder (cheaper quotes × monthly volume), one-tap switch, supplier payments, distance from the shop, a map, and price quotes |
 | **Ask DukaanFlow** | Chat over your own numbers, with voice input, five languages and a source label (Groq, Gemini or offline rules) |
 | **Import** | CSV import for bank/UPI statements, stock counts and khata balances, with preview and validation |
-| **Store & location** | Shop details, a GPS "use my location" button, a draggable map pin, a UPI ID added to reminders, install-app help and data reset |
-| **Admin console** | Every shop sorted by health, a map of all shops, open any shop's dashboard, promote/demote admins, block/unblock users |
+| **Store & location** | Shop details, a GPS "use my location" button, a draggable map pin, a UPI ID added to reminders, install-app help, a full data backup, and Removed items that can be brought back |
+| **Admin page** (`/admin`) | Separate from the shop app: add owners, edit their name, email, phone and shop details, set a new password, block or unblock them, and see all shops on a map |
 
 ## Tech stack
 
 - **Frontend:** plain HTML, CSS and ES modules. There is no framework and no build step, so the app downloads very little and starts fast. A service worker caches the app shell, and the last dashboard is shown instantly from cache while fresh data loads.
 - **Backend:** Node.js 20+ and Express 5 with gzip compression, a strict Content-Security-Policy and per-user AI rate limiting.
 - **Database:** Supabase Postgres. Without Supabase settings the server falls back to `backend/data/local-db.json` for local development.
-- **AI:** Groq (`llama-3.3-70b-versatile`) for chat, and Google Gemini (`gemini-2.5-flash`) for the morning brief and reminders. Each one backs up the other, and built-in rules answer when neither key is set.
-- **Auth:** Google Identity Services. The server verifies the Google ID token and issues an httpOnly signed session cookie. Roles are `merchant` and `admin`.
+- **AI:** Groq (`openai/gpt-oss-120b`) for chat, and Google Gemini (`gemini-3.8-flash`) for the morning brief, reports and reminders. If a model is retired or busy, the next model and then the other provider answer; built-in rules answer when no key is set. All figures are calculated by the server, and the AI only explains them.
+- **Accounts:** email or phone number + password. Passwords are stored as salted scrypt hashes, sessions are httpOnly signed cookies, and repeated wrong passwords are slowed down. Roles are `merchant` (shop owner) and `admin`.
 - **Maps:** Leaflet with OpenStreetMap tiles. No map API key or billing is needed, and the map loads only on screens that show one.
 
 ## 1. Clone and run on any computer
@@ -43,13 +43,13 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:4173 and use **demo sign-in** (no Google needed locally). Sign in as `admin@dukaanflow.local` to get the admin console. Tick **Start with sample data** when you create your shop to get a demo kirana store.
+Open http://localhost:4173 and choose **Create account**. Tick **Use demo data** to open a sample shop, or leave it empty to start with your own.
 
 ### Where settings and keys go
 
 | File | Pushed to GitHub? | Use it for |
 |---|---|---|
-| `backend/.env` | **Yes** (readable by anyone with repo access) | Shared defaults only: port, model names, admin emails, Google client ID. **Never a real key.** |
+| `backend/.env` | **Yes** (readable by anyone with repo access) | Shared defaults only: port, model names, admin emails. **Never a real key.** |
 | `backend/.env.local` | **No** (git-ignored) | Your private keys on this computer. Values here override `backend/.env`. |
 | Render dashboard → Environment | No | Keys for the hosted app. These override both files. |
 
@@ -61,6 +61,8 @@ GEMINI_API_KEY=your-gemini-key
 SUPABASE_URL=https://your-project.supabase.co
 SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
 SESSION_SECRET=any-long-random-text
+ADMIN_EMAILS=you@example.com
+ADMIN_PASSWORD=a-strong-password
 ```
 
 If a key is ever pushed by mistake, revoke it at the provider and create a new one: deleting the file does not remove it from git history.
@@ -73,12 +75,19 @@ If a key is ever pushed by mistake, revoke it at the provider and create a new o
 
 Row Level Security is turned on with no public policies, so only the server can read the tables. Never put the service_role key in frontend code.
 
-## 3. Google sign-in
+## 3. Accounts and admins
 
-1. In Google Cloud Console, go to **APIs & Services → Credentials** and open your **OAuth 2.0 Client ID** (type *Web application*).
-2. Under **Authorized JavaScript origins**, add `http://localhost:4173`, `http://localhost` and your Render URL, for example `https://dukaanflow.onrender.com`.
-3. Put the client ID in `GOOGLE_CLIENT_ID` in `backend/.env` (a client ID is not secret) and in Render's Environment. No client secret is needed.
-4. Put your own email in `ADMIN_EMAILS` to become an admin on first sign-in.
+- **Shop owners** create an account with an email or phone number and a password, or an admin adds them. At sign-up they get a **recovery code**, shown once, which lets them set a new password if they forget it. No email or SMS service is needed.
+- **Demo data** is a separate sample shop for each account. It is switched on with the tick box at sign-in and stays on until it is unticked in **Store & location**. The owner's own shop is never changed by it.
+- **Admins** are set on the server. Only the logins in `ADMIN_EMAILS` are admins; any other admin account loses that access when the server starts. Put their email or phone in `ADMIN_EMAILS` and a strong password in `ADMIN_PASSWORD` (in `backend/.env.local`, or in Render's Environment), then restart. The account is created once; after that, change its password from **My account** on the admin page. Nobody can sign up with a login listed in `ADMIN_EMAILS`.
+- Admins sign in on the normal page and land on `/admin`. Passwords cannot be viewed by anyone, admins included: an admin sets a new one and it is shown once to hand over.
+
+### Your data is kept
+
+- Removing a product, a customer or a whole shop's data only hides it. Bring it back from **Store & location → Removed items**.
+- In Supabase, the schema makes the database refuse `DELETE` and `TRUNCATE` on every DukaanFlow table.
+- On your own computer, the data file is written safely and copied once a day to `backend/data/backups/`.
+- **Download a backup** (Store & location) saves everything about a shop in one file. Do this regularly: a Supabase free project is paused after about a week without use, and deleting the project itself deletes its data.
 
 ## 4. AI keys
 
@@ -93,11 +102,11 @@ The model names can be changed with `GROQ_MODEL` and `GEMINI_MODEL` if a provide
 
 1. The code is in https://github.com/BHARATH-G101/DukaanFlow-AI. `backend/.env.local`, `backend/data/` and `node_modules/` are git-ignored; Render installs packages itself.
 2. In Render, go to **New → Blueprint**, pick the repository, and Render reads [`render.yaml`](render.yaml), which builds and starts the app from the `backend` folder; the server also serves the `frontend` folder.
-3. Fill in the secret values: `GOOGLE_CLIENT_ID`, `ADMIN_EMAILS`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GROQ_API_KEY` and `GEMINI_API_KEY`. `SESSION_SECRET` is generated for you.
-4. Add the Render URL to the Google OAuth **Authorized JavaScript origins**.
+3. Fill in the values: `ADMIN_EMAILS`, `ADMIN_PASSWORD`, `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `GROQ_API_KEY` and `GEMINI_API_KEY`. `SESSION_SECRET` is generated for you.
+4. Run `backend/supabase/schema.sql` in Supabase **before** the first deploy, and again after any update that changes it.
 
 > Render's free plan sleeps after 15 minutes without traffic, and the first visit after that takes about 30–50 seconds. The installed app still opens instantly from its cache. Use a paid instance for a live demo.
-> Always use Supabase on Render: the local JSON file is wiped on every deploy.
+> Supabase is required on Render. Render's own disk is wiped on every deploy and restart, so the app refuses to take data there until a permanent database is connected.
 
 ## 6. Android app (APK)
 
@@ -108,28 +117,30 @@ DukaanFlow is a Progressive Web App (manifest, service worker, maskable icons), 
 3. Download the package. It contains a signed `.apk` for direct install and an `.aab` for the Play Store, plus `assetlinks.json`.
 4. Put `assetlinks.json` in `frontend/.well-known/assetlinks.json` and redeploy. This removes the browser address bar inside the app.
 
-A Trusted Web Activity runs in real Chrome, so Google sign-in, location and the mic all work inside the APK. Users can also install directly from Chrome (**⋮ → Install app**).
+A Trusted Web Activity runs in real Chrome, so sign-in, location and the mic all work inside the APK. Users can also install directly from Chrome (**⋮ → Install app**).
 
 ## Project layout
 
 ```
 DUkaanFlow/
 ├── frontend/                 Everything the browser loads (served by the backend)
-│   ├── index.html, sw.js, manifest.webmanifest
+│   ├── index.html, admin.html, sw.js, manifest.webmanifest
 │   ├── css/app.css
 │   ├── icons/                App icons (PNG + SVG)
 │   └── js/
 │       ├── app.js            Shell, sign-in, onboarding, routing, alerts and notifications
+│       ├── admin.js          The separate admin page
+│       ├── account.js        Password and recovery-code dialogs
 │       ├── lib.js            State, API client, modals, toasts, maps, icons
 │       ├── ui.js             Shared components: product cards, charts, cash bar
 │       ├── views.js          Gathers the screens from v/
 │       ├── v/                today, sell, stock, buy, orders, money, people, network, assistant, settings
-│       └── art.js            Doodle product illustrations (paused)
+│       └── art.js            Product pictures, drawn as SVG
 ├── backend/
 │   ├── src/
 │   │   ├── index.js          Express app: routes, validation, caching, security headers, demo neighbour shops
 │   │   ├── env.js            Loads backend/.env
-│   │   ├── auth.js           Google token verification, signed sessions, roles
+│   │   ├── auth.js           Accounts, password hashing, signed sessions, roles
 │   │   ├── logic.js          Business rules: sales speed, reorder points, expiry risk, safe order plan, profit & loss, alerts, health score
 │   │   ├── ai.js             Groq + Gemini clients, prompts, rule-based fallback
 │   │   ├── store.js          Data layer: Supabase (paged) or local JSON
@@ -152,14 +163,11 @@ With the app running locally (`npm run dev` in `backend`), run the end-to-end AP
 npm run check
 ```
 
-It signs in with demo sign-in, creates a sample shop, records bills, checks out a cart, receives an order with an expiry date, writes off expired stock, borrows an item from a demo neighbour shop, and asks the AI. It ends with `All checks passed`.
+It creates a test account and a sample shop (so run it on your own computer, not on the hosted app), records bills, checks out a cart, receives an order with an expiry date, writes off expired stock, borrows an item from a demo neighbour shop, and asks the AI. It ends with `All checks passed`.
 
-## Product images
+## Product pictures
 
-Product images are switched off for now: products show a coloured category tile. Two ways to add images later:
-
-- **Your own official images**: upload one per product (any product's `image_url` field takes an image link or an uploaded JPEG/PNG/WebP under 300 KB).
-- **Doodle illustrations**: `frontend/js/art.js` draws a doodle for each product type. To turn them on, make `productThumb()` in `frontend/js/ui.js` return `productArt(p)`. The files `frontend/_art.html` and `frontend/_art.js` preview all doodles at `/_art.html`.
+Every product gets an illustration matched to its name. In **Add product** or **Edit**, the owner can pick a different one; the choice is saved with that shop's product. The pictures are drawn in `frontend/js/art.js`, so there is nothing to download.
 
 ## How the numbers are worked out
 

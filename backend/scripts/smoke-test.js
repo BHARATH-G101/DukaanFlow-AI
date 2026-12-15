@@ -1,5 +1,6 @@
-// End-to-end API check against a running local server (demo sign-in must be available).
+// End-to-end API check against a running local server (creates test accounts; use a test database).
 // Run: node scripts/smoke-test.js [baseUrl]
+const ADMIN = process.env.ADMIN_EMAILS || 'g3651078@gmail.com';
 const BASE = (process.argv[2] || 'http://localhost:4173') + '/api';
 let cookie = '';
 let failures = 0;
@@ -21,7 +22,22 @@ async function call(path, { method = 'GET', body, expect = 200 } = {}) {
 const check = (label, cond, extra = '') => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${label}${extra ? ' ' + extra : ''}`); if (!cond) failures++; };
 
 const email = `smoke${Date.now()}@test.local`;
-await call('/auth/dev', { method: 'POST', body: { name: 'Smoke Tester', email } });
+const password = 'smoke-pass-2026';
+await call('/me', { expect: 401 });
+await call('/auth/signup', { method: 'POST', body: { name: 'Weak', login: email, password: 'short' }, expect: 400 });
+await call('/auth/signup', { method: 'POST', body: { name: 'Fake Admin', login: ADMIN, password }, expect: 403 });
+const signup = await call('/auth/signup', { method: 'POST', body: { name: 'Smoke Tester', login: email, password }, expect: 201 });
+check('no password data sent to the browser', !/hash/i.test(JSON.stringify(signup)));
+await call('/auth/signup', { method: 'POST', body: { name: 'Twice', login: email.toUpperCase(), password }, expect: 409 });
+await call('/auth/login', { method: 'POST', body: { login: email, password: 'wrong-password' }, expect: 401 });
+const phone = '9' + String(Date.now()).slice(-9);
+await call('/auth/signup', { method: 'POST', body: { name: 'Phone User', login: phone, password }, expect: 201 });
+await call('/auth/login', { method: 'POST', body: { login: `+91 ${phone.slice(0, 5)} ${phone.slice(5)}`, password } });
+const recovered = await call('/auth/recover', { method: 'POST', body: { login: email, code: signup.recovery_code, password: password + 'x' } });
+check('a new recovery code replaces the used one', recovered.recovery_code && recovered.recovery_code !== signup.recovery_code);
+await call('/auth/recover', { method: 'POST', body: { login: email, code: signup.recovery_code, password }, expect: 401 });
+await call('/auth/login', { method: 'POST', body: { login: email, password }, expect: 401 });
+await call('/auth/login', { method: 'POST', body: { login: email, password: password + 'x' } });
 let { snapshot: s } = await call('/stores', { method: 'POST', body: { name: 'Smoke Store', city: 'Bengaluru', lat: 12.97, lng: 77.59, sample: true }, expect: 201 });
 const m = s.metrics;
 const month = s.months.at(-1);
@@ -77,6 +93,39 @@ if (found.results[0]) {
   check('received from shop adds stock', r.snapshot.products.find(p => p.id === dahi.id).stock === before + req.quantity);
 }
 
+// Nothing is erased: removed things come back exactly as they were
+const before = await call('/snapshot');
+const gone = before.products.find(p => p.batches.length);
+r = await call(`/products/${gone.id}`, { method: 'DELETE' });
+check('removed product leaves the stock list', !r.snapshot.products.some(p => p.id === gone.id));
+check('reports keep the removed product\'s name', !JSON.stringify(r.snapshot.months).includes('Removed product'));
+r = await call(`/archives/${r.snapshot.archives[0].id}/restore`, { method: 'POST' });
+const back = r.snapshot.products.find(p => p.id === gone.id);
+check('product and batches come back', back?.stock === gone.stock && back.batches.length === gone.batches.length);
+r = await call('/store/reset', { method: 'POST', body: { sample: false } });
+check('fresh start is empty', r.snapshot.products.length === 0 && r.snapshot.metrics.cash_available === 0);
+r = await call(`/archives/${r.snapshot.archives[0].id}/restore`, { method: 'POST' });
+check('whole shop comes back', r.snapshot.products.length === before.products.length && r.snapshot.customers.length === before.customers.length
+  && r.snapshot.metrics.cash_available === before.metrics.cash_available && r.snapshot.months.at(-1).revenue === before.months.at(-1).revenue);
+const backup = await call('/backup');
+check('backup has every sale', backup.sales.length >= 60 && backup.products.length >= 33 && !/password|hash/i.test(JSON.stringify(Object.keys(backup))));
+
+// Demo data: a separate shop that stays on until it is turned off
+const own = await call('/snapshot');
+const login = { login: email, password: password + 'x' };
+check('demo data is off by default', (await call('/auth/login', { method: 'POST', body: login })).user.use_demo === false);
+await call('/auth/login', { method: 'POST', body: { ...login, use_demo: 'on' } });
+const demo = await call('/snapshot');
+check('demo shop is separate and full', demo.store.id !== own.store.id && demo.products.length === 33 && demo.metrics.month_revenue > 0);
+check('demo stays on at the next sign-in', (await call('/auth/login', { method: 'POST', body: login })).user.use_demo === true);
+check('demo sees only demo neighbours', (await call('/network/search?q=amul')).results.every(x => x.is_demo));
+await call('/account/demo', { method: 'POST', body: { on: false } });
+const ownAgain = await call('/snapshot');
+check('own shop is untouched by demo use', ownAgain.store.id === own.store.id && ownAgain.metrics.cash_available === own.metrics.cash_available);
+check('demo stays off once turned off', (await call('/auth/login', { method: 'POST', body: login })).user.use_demo === false);
+r = await call('/products', { method: 'POST', body: { name: 'Picture Test', stock: 1, unit_cost: 5, selling_price: 8, image_url: 'art:milk-e9f1ff' }, expect: 201 });
+check('picked picture is saved with the product', r.snapshot.products.find(p => p.id === r.id).image_url === 'art:milk-e9f1ff');
+
 // AI (rules fallback without keys)
 const a = await call('/ai/ask', { method: 'POST', body: { question: 'What should I order today?' } });
 console.log('     ask:', a.source, a.answer.slice(0, 160).replace(/\n/g, ' / '));
@@ -86,6 +135,36 @@ await call('/ai/brief');
 
 // Admin endpoints must refuse a merchant
 await call('/admin/overview', { expect: 403 });
+await call('/admin/owners', { method: 'POST', body: { name: 'Nope', email: 'nope@test.local' }, expect: 403 });
+
+// Admin page (needs ADMIN_PASSWORD, the same value the server was started with)
+if (process.env.ADMIN_PASSWORD) {
+  const n = Date.now();
+  await call('/auth/login', { method: 'POST', body: { login: ADMIN, password: process.env.ADMIN_PASSWORD } });
+  const admin = cookie;
+  await call('/snapshot', { expect: 409 });
+  let o = await call('/admin/owners', { method: 'POST', body: { name: 'New Owner', email: `owner${n}@test.local`, phone: '', password: 'given-by-admin' }, expect: 201 });
+  await call('/admin/owners', { method: 'POST', body: { name: 'Same', email: `owner${n}@test.local` }, expect: 409 });
+  await call('/admin/owners', { method: 'POST', body: { name: 'No login' }, expect: 400 });
+  await call('/auth/login', { method: 'POST', body: { login: `owner${n}@test.local`, password: 'given-by-admin' } });
+  await call('/stores', { method: 'POST', body: { name: 'Too early' }, expect: 403 });
+  await call('/account/password', { method: 'POST', body: { current: 'given-by-admin', password: 'my-own-password' } });
+  await call('/stores', { method: 'POST', body: { name: 'Owner Shop' }, expect: 201 });
+  const owner = cookie;
+  cookie = admin;
+  o = await call(`/admin/owners/${o.user.id}`, { method: 'PATCH', body: { name: 'Renamed', email: `renamed${n}@test.local`, shop: { name: 'Renamed Shop', city: 'Mysuru' } } });
+  const view = await call('/admin/overview');
+  check('admin edits reach the shop', view.stores.some(x => x.name === 'Renamed Shop' && x.city === 'Mysuru') && view.users.some(x => x.email === `renamed${n}@test.local`));
+  check('admin never receives password data', !/hash/i.test(JSON.stringify(view)));
+  o = await call(`/admin/owners/${o.user.id}`, { method: 'PATCH', body: { generate_password: true } });
+  cookie = owner;
+  await call('/me', { expect: 401 });
+  await call('/auth/login', { method: 'POST', body: { login: `renamed${n}@test.local`, password: 'my-own-password' }, expect: 401 });
+  await call('/auth/login', { method: 'POST', body: { login: `renamed${n}@test.local`, password: o.password } });
+  cookie = admin;
+  await call(`/admin/owners/${o.user.id}`, { method: 'PATCH', body: { status: 'blocked' } });
+  await call('/auth/login', { method: 'POST', body: { login: `renamed${n}@test.local`, password: o.password }, expect: 403 });
+}
 
 console.log(failures ? `\n${failures} check(s) failed` : '\nAll checks passed');
 process.exit(failures ? 1 : 0);

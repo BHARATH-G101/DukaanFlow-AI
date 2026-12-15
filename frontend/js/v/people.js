@@ -122,7 +122,7 @@ export const actions = {
         <div><button type="button" class="btn btn-sm btn-danger" id="delCustomer">Remove customer</button></div>`,
       onMount: (dlg, close) => $('#delCustomer', dlg).addEventListener('click', async () => {
         close(null);
-        if (await confirmDialog({ title: `Remove ${c.name}?`, message: `Their khata of ${inr(c.balance)} and reminders are deleted. This cannot be undone.`, confirm: 'Remove', danger: true })) await mutate(`/customers/${c.id}`, { method: 'DELETE' });
+        if (await confirmDialog({ title: `Remove ${c.name}?`, message: `Their khata of ${inr(c.balance)} leaves your totals. You can bring them back from Store & location, under Removed items.`, confirm: 'Remove', danger: true })) await mutate(`/customers/${c.id}`, { method: 'DELETE' });
       }),
       onSubmit: v => mutate(`/customers/${c.id}`, { method: 'PATCH', body: v })
     });

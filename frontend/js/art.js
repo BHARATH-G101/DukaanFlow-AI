@@ -1,7 +1,7 @@
 // Doodle product illustrations, drawn as inline SVG.
 // Each product gets a shape (milk pouch, chips packet, bottle...) and a colour,
 // picked from its name/category, so new products get art automatically.
-// A product with its own image_url (an uploaded official image) shows that instead.
+// Owners can pick a different picture; it is saved on the product as image_url = 'art:...'.
 
 const INK = '#1E2B24';
 const S = `stroke="${INK}" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"`;
@@ -196,12 +196,20 @@ export function artSpec(p) {
   return ['generic', word.replace(/[^A-Z0-9]/g, '') || 'ITEM', '#9AD3A6', '#D8F0DE'];
 }
 
-export function tint(p) { return artSpec(p)[2]; }
+// Every picture an owner can pick. The id is what gets saved with the product.
+const artId = ([, text, c]) => `art:${text}-${c.slice(1)}`.toLowerCase();
+export const ART = (() => {
+  const all = new Map();
+  for (const [, shape, text, colours, accent, motif] of RULES) {
+    for (const c of [].concat(colours)) { const spec = [shape, text, c, accent, motif]; all.set(artId(spec), spec); }
+  }
+  for (const spec of [...Object.values(CATEGORY_FALLBACK), ['generic', 'ITEM', '#9AD3A6', '#D8F0DE']]) all.set(artId(spec), spec);
+  return all;
+})();
+export const artName = id => { const text = ART.get(id)?.[1] || ''; return text.charAt(0) + text.slice(1).toLowerCase(); };
 
-// Returns the <svg> doodle, or an <img> for a product with an uploaded official image.
-export function productArt(p, { size = 120, cls = '' } = {}) {
-  if (p.image_url) return `<img class="pimg ${cls}" src="${String(p.image_url).replace(/"/g, '&quot;')}" alt="" width="${size}" height="${size}" loading="lazy" decoding="async">`;
-  const [shape, text, c, c2, motif] = artSpec(p);
-  const draw = SHAPES[shape] || SHAPES.generic;
-  return `<svg class="pimg ${cls}" viewBox="0 0 120 120" width="${size}" height="${size}" role="img" aria-label="${String(p.name || '').replace(/"/g, '&quot;')}">${draw(c, c2, text, motif)}</svg>`;
+// The picked picture, or one matched to the product's name.
+export function productArt(p) {
+  const [shape, text, c, c2, motif] = ART.get(p.image_url) || artSpec(p);
+  return `<svg class="pimg" viewBox="0 0 120 120" aria-hidden="true">${(SHAPES[shape] || SHAPES.generic)(c, c2, text, motif)}</svg>`;
 }

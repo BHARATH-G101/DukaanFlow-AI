@@ -1,5 +1,6 @@
 import { state, $, $$, esc, inr, plural, initials, ago, api, mutate, toast, openModal, confirmDialog, refreshView, makeMap, dotIcon, getPosition, download, I } from '../lib.js';
-import { S, empty, skeleton } from '../ui.js';
+import { S, empty } from '../ui.js';
+import { downloadBackup, setDemo } from '../account.js';
 
 // ---------- IMPORT ----------
 const TEMPLATES = {
@@ -124,15 +125,29 @@ export const storeView = {
           </div>
         </section>
         <section class="panel stack" style="gap:12px">
-          <h2>Reset shop data</h2>
-          <p class="muted">Replaces all products, sales, khata, suppliers, orders and entries for this shop. Shop details and location stay.</p>
-          <div class="view-actions"><button class="btn btn-ghost" data-action="reset" data-sample="1">Reload sample data</button><button class="btn btn-danger" data-action="reset" data-sample="0">Start empty</button></div>
+          <h2>Demo data</h2>
+          <label class="check"><input type="checkbox" id="demoToggle" ${state.user.use_demo ? 'checked' : ''}><span><b>Use demo data</b><br><span class="muted">Shows a sample shop every time you sign in, until you untick this. Your own shop is kept separately and never changes.</span></span></label>
+          ${state.user.use_demo ? '<div><button class="btn btn-ghost btn-sm" data-action="reset" data-sample="1">Reset the demo shop</button></div>' : ''}
+        </section>
+        <section class="panel stack" style="gap:12px">
+          <h2>Your data</h2>
+          <p class="muted">Nothing you record is deleted. Things you remove wait below until you bring them back.</p>
+          <div class="view-actions"><button class="btn btn-primary" data-action="backup">${I.download} Download a backup</button></div>
+          <h3 style="margin-top:8px">Removed items</h3>
+          <div class="rows">${(S().archives || []).length ? S().archives.map(a => `<div class="row" style="grid-template-columns:1fr auto"><div><b>${esc(a.label)}</b><div class="meta">${{ product: 'Product', customer: 'Customer', shop: 'Whole shop' }[a.kind]} · ${ago(a.created_at)}</div></div><button class="btn btn-sm btn-quiet" data-action="restore" data-id="${a.id}" data-kind="${a.kind}">Bring back</button></div>`).join('') : '<p class="dim">Nothing has been removed.</p>'}</div>
+          ${state.user.use_demo ? '' : `<h3 style="margin-top:8px">Start fresh</h3>
+          <p class="muted">Puts today’s products, sales, khata and entries into Removed items and starts again.</p>
+          <div class="view-actions"><button class="btn btn-ghost" data-action="reset" data-sample="0">Start with an empty shop</button></div>`}
         </section>
       </div>
     </div>`;
   },
   mount(el) {
     const form = $('#storeForm', el);
+    $('#demoToggle', el).addEventListener('change', e => {
+      e.target.disabled = true;
+      setDemo(e.target.checked).catch(err => { toast(err.message, { error: true }); e.target.checked = !e.target.checked; e.target.disabled = false; });
+    });
     const st = S().store;
     const setCoords = ({ lat, lng }) => { form.lat.value = lat.toFixed(6); form.lng.value = lng.toFixed(6); $('#coords', el).textContent = `Pinned at ${lat.toFixed(4)}, ${lng.toFixed(4)} (save to keep)`; };
     makeMap($('#storeMap', el), st.lat != null ? { lat: st.lat, lng: st.lng, zoom: 16 } : { zoom: 12 }).then(({ L, map }) => {
@@ -155,66 +170,6 @@ export const storeView = {
   }
 };
 
-// ---------- ADMIN ----------
-let adminData = null;
-export const admin = {
-  title: 'Admin console',
-  render() {
-    const d = adminData;
-    const head = `<div class="view-head"><div><h1>Admin console</h1><p class="muted">Every shop on DukaanFlow, weakest health first.</p></div>
-      <div class="view-actions">${!state.user.store_id ? '<button class="btn btn-ghost" data-action="admin-own-store">Set up my own shop</button>' : ''}<button class="btn btn-quiet btn-icon" data-action="admin-refresh" aria-label="Refresh">${I.refresh}</button></div></div>`;
-    if (!d) return head + `<section class="panel">${skeleton(6)}</section>`;
-    const t = d.totals;
-    return head + `
-    <div class="stats">
-      <div class="stat"><b>${t.stores}</b><span>Shops${t.demo_stores ? ` (+${t.demo_stores} demo)` : ''}</span></div>
-      <div class="stat"><b>${t.users}</b><span>Users (${t.admins} admin)</span></div>
-      <div class="stat"><b>${t.avg_health}</b><span>Average health</span></div>
-      <div class="stat"><b>${inr(t.revenue)}</b><span>Sales this month</span></div>
-      <div class="stat"><b>${inr(t.overdue)}</b><span>Overdue khata</span></div>
-    </div>
-    <div class="layout-2">
-      <section class="panel"><div class="panel-head"><h2>Shops</h2></div><div class="table-wrap"><table class="table">
-        <thead><tr><th>Shop</th><th>Health</th><th class="hide-sm">This month</th><th class="hide-sm">Alerts</th><th></th></tr></thead>
-        <tbody>${d.stores.length ? d.stores.map(s => `<tr>
-          <td><b>${esc(s.name)}</b> ${s.is_demo ? '<span class="tag">Demo</span>' : ''}<div class="dim" style="font-size:12px">${esc(s.owner_name)} · ${esc(s.city || 'No city')}</div></td>
-          <td><span class="tag ${s.health < 40 ? 'tag-bad' : s.health < 70 ? 'tag-warn' : 'tag-good'}">${s.health}</span></td>
-          <td class="hide-sm money">${inr(s.month_revenue)}<div class="dim" style="font-size:12px">${s.month_net >= 0 ? 'profit' : 'loss'} ${inr(Math.abs(s.month_net))}</div></td>
-          <td class="hide-sm">${s.alerts ? `<span class="tag tag-bad">${s.alerts}</span>` : '<span class="dim">—</span>'}</td>
-          <td class="right"><button class="btn btn-sm btn-quiet" data-action="open-store" data-id="${s.id}" data-name="${esc(s.name)}">Open</button></td></tr>`).join('') : `<tr><td colspan="5">${empty('No shops yet.')}</td></tr>`}</tbody></table></div></section>
-      <section class="panel"><div class="panel-head"><div><h2>Shop locations</h2><p class="muted">Red pins have health under 40</p></div></div><div class="map tall" id="adminMap"></div></section>
-    </div>
-    <section class="panel mt"><div class="panel-head"><h2>Users</h2></div><div class="table-wrap"><table class="table">
-      <thead><tr><th>User</th><th>Role</th><th class="hide-sm">Last sign-in</th><th>Access</th></tr></thead>
-      <tbody>${d.users.map(u => {
-        const self = u.id === state.user.id;
-        return `<tr><td><div style="display:flex;gap:10px;align-items:center">${u.picture ? `<img class="avatar" src="${esc(u.picture)}" alt="" referrerpolicy="no-referrer">` : `<span class="avatar">${esc(initials(u.name))}</span>`}<div><b>${esc(u.name)}${self ? ' (you)' : ''}</b><div class="dim" style="font-size:12px">${esc(u.email)}</div></div></div></td>
-        <td><select class="select" data-role="${u.id}" ${self ? 'disabled' : ''} style="min-height:34px;width:auto"><option value="merchant" ${u.role === 'merchant' ? 'selected' : ''}>Merchant</option><option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Admin</option></select></td>
-        <td class="hide-sm">${ago(u.last_login_at)}</td>
-        <td>${self ? '<span class="tag tag-good">Active</span>' : `<button class="btn btn-sm ${u.status === 'blocked' ? 'btn-primary' : 'btn-danger'}" data-action="admin-block" data-id="${u.id}" data-status="${u.status === 'blocked' ? 'active' : 'blocked'}">${u.status === 'blocked' ? 'Unblock' : 'Block'}</button>`}</td></tr>`;
-      }).join('')}</tbody></table></div></section>`;
-  },
-  async mount(el) {
-    if (!adminData) {
-      try { adminData = await api('/admin/overview'); }
-      catch (e) { toast(e.message, { error: true }); return; }
-      return refreshView();
-    }
-    $$('[data-role]', el).forEach(sel => sel.addEventListener('change', async () => {
-      try { const r = await api(`/admin/users/${sel.dataset.role}`, { method: 'PATCH', body: { role: sel.value } }); toast(r.message); adminData = null; refreshView(); }
-      catch (e) { toast(e.message, { error: true }); }
-    }));
-    const box = $('#adminMap', el);
-    try {
-      const { L, map } = await makeMap(box, { zoom: 5, lat: 20.6, lng: 78.9 });
-      const pts = adminData.stores.filter(s => s.lat != null);
-      pts.forEach(s => L.marker([s.lat, s.lng], { icon: dotIcon(L, s.health < 40 ? 'bad' : '') }).addTo(map).bindPopup(`<b>${esc(s.name)}</b><br>${esc(s.owner_name)}<br>Health ${s.health}`));
-      if (pts.length === 1) map.setView([pts[0].lat, pts[0].lng], 13);
-      if (pts.length > 1) map.fitBounds(pts.map(s => [s.lat, s.lng]), { padding: [30, 30] });
-    } catch { box.innerHTML = empty('The map could not load.'); }
-  }
-};
-
 export const actions = {
   'import-type'(el) { importType = el.dataset.value; importRows = null; refreshView(); },
   'import-clear'() { importRows = null; refreshView(); },
@@ -230,17 +185,14 @@ export const actions = {
     const { outcome } = await state.installPrompt.userChoice;
     if (outcome === 'accepted') { toast('DukaanFlow is on your home screen.'); state.installPrompt = null; refreshView(); }
   },
+  backup: downloadBackup,
+  async restore(el) {
+    if (el.dataset.kind === 'shop' && !(await confirmDialog({ title: 'Bring back this shop data?', message: 'What is in your shop now moves to Removed items, and the earlier data takes its place.', confirm: 'Bring it back' }))) return;
+    await mutate(`/archives/${el.dataset.id}/restore`);
+  },
   async reset(el) {
     const sample = el.dataset.sample === '1';
-    const ok = await confirmDialog({ title: sample ? 'Reload sample data?' : 'Start with an empty shop?', message: 'All products, sales, khata, suppliers, orders, reminders and cash entries for this shop are replaced. This cannot be undone.', confirm: sample ? 'Reload sample data' : 'Clear everything', danger: true });
+    const ok = await confirmDialog({ title: sample ? 'Reset the demo shop?' : 'Start with an empty shop?', message: 'Your current products, sales, khata, suppliers, orders and cash entries move to Removed items. You can bring them all back later.', confirm: 'Start fresh' });
     if (ok) { await mutate('/store/reset', { body: { sample } }); state.chat = []; state.cart = []; state.bill = {}; location.hash = '#/today'; }
-  },
-  'admin-refresh'() { adminData = null; refreshView(); },
-  async 'admin-block'(el) {
-    const blocking = el.dataset.status === 'blocked';
-    if (blocking && !(await confirmDialog({ title: 'Block this user?', message: 'They are signed out of DukaanFlow and cannot sign in until you unblock them. Their shop data is kept.', confirm: 'Block user', danger: true }))) return;
-    const r = await api(`/admin/users/${el.dataset.id}`, { method: 'PATCH', body: { status: el.dataset.status } });
-    toast(r.message); adminData = null; refreshView();
-  },
-  'admin-own-store'() { window.dispatchEvent(new CustomEvent('df:onboard')); }
+  }
 };

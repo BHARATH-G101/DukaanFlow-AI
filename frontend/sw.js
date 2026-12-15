@@ -1,6 +1,6 @@
 // Service worker: the app shell loads from cache instantly; API calls always go to the network.
-const VERSION = 'df-v3';
-const SHELL = ['/', '/index.html', '/css/app.css?v=3', '/js/theme.js?v=1', '/js/app.js?v=2', '/icons/icon.svg', '/icons/icon-192.png', '/manifest.webmanifest'];
+const VERSION = 'df-v6';
+const SHELL = ['/', '/index.html', '/css/app.css?v=6', '/js/theme.js?v=1', '/js/app.js?v=3', '/icons/icon.svg', '/icons/icon-192.png', '/manifest.webmanifest'];
 
 self.addEventListener('install', event => {
   event.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting()));

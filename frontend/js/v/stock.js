@@ -1,5 +1,6 @@
 import { state, $, esc, inr, plural, fmtDate, api, mutate, toast, openModal, confirmDialog, refreshView, I } from '../lib.js';
 import { S, M, findProduct, productThumb, productCard, statusTag, expiryTag, coverBar, trend, sparkBars, empty, supplierOptions, STATUS, telLink, waLink } from '../ui.js';
+import { ART, artName, productArt } from '../art.js';
 
 // ---------- STOCK LIST ----------
 function stockList() {
@@ -122,8 +123,25 @@ export const product = {
 };
 
 // ---------- forms & actions ----------
+function pictureField(p) {
+  const own = p.image_url && !ART.has(p.image_url) ? p.image_url : '';
+  const tile = (value, picture, label, checked) => `<label class="art-tile" title="${esc(label)}"><input type="radio" name="image_url" value="${esc(value)}" ${checked ? 'checked' : ''}><span class="thumb">${picture}</span><small>${esc(label)}</small></label>`;
+  return `<fieldset class="art-pick"><legend>Product picture</legend>
+    <div class="art-grid">${tile('', `<span id="autoArt" class="art-auto">${productArt({ name: p.name, brand: p.brand, category: p.category })}</span>`, 'Match name', !p.image_url)}
+      ${own ? tile(own, `<img src="${esc(own)}" alt="">`, 'Current', true) : ''}
+      ${[...ART.keys()].map(id => tile(id, productArt({ image_url: id }), artName(id), p.image_url === id)).join('')}</div></fieldset>`;
+}
+// "Match name" shows what the name being typed would get.
+function mountPicture(dlg) {
+  const f = $('form', dlg);
+  const update = () => { $('#autoArt', dlg).innerHTML = productArt({ name: f.elements.name.value, brand: f.brand.value, category: f.category.value }); };
+  ['name', 'brand', 'category'].forEach(k => f.elements[k].addEventListener('input', update));
+  const picked = $('.art-pick input:checked', dlg)?.closest('.art-tile');
+  if (picked) picked.parentElement.scrollTop = picked.offsetTop - picked.parentElement.offsetTop - 8;
+}
+
 function productForm(p = {}) {
-  return `<div class="grid-2">
+  return `${pictureField(p)}<div class="grid-2">
     <label class="field" style="grid-column:1/-1"><span>Product name</span><input class="input" name="name" value="${esc(p.name)}" required maxlength="80" placeholder="Aashirvaad Shudh Chakki Atta"></label>
     <label class="field"><span>Brand</span><input class="input" name="brand" value="${esc(p.brand || '')}" maxlength="40" placeholder="Aashirvaad"></label>
     <label class="field"><span>Pack size</span><input class="input" name="unit" value="${esc(p.unit || '')}" maxlength="30" placeholder="5 kg"></label>
@@ -178,7 +196,7 @@ export const actions = {
     });
   },
   async 'add-product'() {
-    await openModal({ title: 'Add product', body: productForm(), submit: 'Add product', wide: true, onSubmit: async v => { const r = await mutate('/products', { body: clean(v) }); if (r.id) location.hash = `#/product/${r.id}`; } });
+    await openModal({ title: 'Add product', body: productForm(), submit: 'Add product', wide: true, onMount: mountPicture, onSubmit: async v => { const r = await mutate('/products', { body: clean(v) }); if (r.id) location.hash = `#/product/${r.id}`; } });
   },
   async 'edit-product'(el) {
     const p = findProduct(el.dataset.id);
@@ -186,13 +204,13 @@ export const actions = {
     await openModal({
       title: `Edit ${p.name}`, wide: true,
       body: productForm(p) + `<div><button type="button" class="btn btn-sm btn-danger" id="delProduct">Remove product</button></div>`,
-      onMount: (dlg, close) => $('#delProduct', dlg).addEventListener('click', async () => {
+      onMount: (dlg, close) => { mountPicture(dlg); $('#delProduct', dlg).addEventListener('click', async () => {
         close(null);
-        if (await confirmDialog({ title: `Remove ${p.name}?`, message: 'Its batches are removed too. Past sales stay in your reports. This cannot be undone.', confirm: 'Remove', danger: true })) {
+        if (await confirmDialog({ title: `Remove ${p.name}?`, message: 'Past sales stay in your reports. You can bring it back from Store & location, under Removed items.', confirm: 'Remove', danger: true })) {
           await mutate(`/products/${p.id}`, { method: 'DELETE' });
           location.hash = '#/stock';
         }
-      }),
+      }); },
       onSubmit: v => mutate(`/products/${p.id}`, { method: 'PATCH', body: clean(v) })
     });
   },

@@ -9,57 +9,64 @@ export function aiStatus() {
   return { groq: Boolean(process.env.GROQ_API_KEY), gemini: Boolean(process.env.GEMINI_API_KEY) };
 }
 
-async function callGroq(messages, { json = false, maxTokens = 700 } = {}) {
+// Tried in order. If a provider retires or rate-limits one model, the next one answers.
+const unique = list => [...new Set(list.filter(Boolean))];
+const MODELS = {
+  groq: () => unique([process.env.GROQ_MODEL, 'openai/gpt-oss-120b', 'openai/gpt-oss-20b']),
+  gemini: () => unique([process.env.GEMINI_MODEL, 'gemini-3.8-flash', 'gemini-flash-latest'])
+};
+
+async function callGroq(model, messages, { json = false, maxTokens = 900 } = {}) {
+  const reasoning = model.includes('gpt-oss');
   const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      model: process.env.GROQ_MODEL || 'llama-3.3-70b-versatile',
-      messages,
-      temperature: 0.3,
-      max_tokens: maxTokens,
+      model, messages, temperature: 0.2,
+      max_completion_tokens: maxTokens + (reasoning ? 700 : 0), // room to think before the answer
+      ...(reasoning ? { reasoning_effort: 'low', include_reasoning: false } : {}),
       ...(json ? { response_format: { type: 'json_object' } } : {})
     }),
     signal: AbortSignal.timeout(25_000)
   });
-  if (!res.ok) throw new Error(`Groq ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const data = await res.json();
-  return data.choices?.[0]?.message?.content?.trim() || '';
+  if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const choice = (await res.json()).choices?.[0];
+  if (choice?.finish_reason === 'length') throw new Error('answer was cut off');
+  return choice?.message?.content?.trim() || '';
 }
 
-async function callGemini(messages, { json = false } = {}) {
+async function callGemini(model, messages, { json = false } = {}) {
   const system = messages.filter(m => m.role === 'system').map(m => m.content).join('\n\n');
-  const contents = messages.filter(m => m.role !== 'system').map(m => ({
-    role: m.role === 'assistant' ? 'model' : 'user',
-    parts: [{ text: m.content }]
-  }));
-  const body = {
-    contents,
-    generationConfig: { temperature: 0.3, maxOutputTokens: 4096, ...(json ? { responseMimeType: 'application/json' } : {}) }
-  };
-  if (system) body.systemInstruction = { parts: [{ text: system }] };
-  const model = encodeURIComponent(process.env.GEMINI_MODEL || 'gemini-2.5-flash');
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+  const contents = messages.filter(m => m.role !== 'system').map(m => ({ role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }));
+  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
     method: 'POST',
     headers: { 'x-goog-api-key': process.env.GEMINI_API_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify(body),
+    body: JSON.stringify({
+      contents,
+      ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+      generationConfig: { maxOutputTokens: 4096, ...(json ? { responseMimeType: 'application/json' } : {}), ...(model.startsWith('gemini-3') ? { thinkingConfig: { thinkingLevel: 'low' } } : {}) }
+    }),
     signal: AbortSignal.timeout(40_000)
   });
-  if (!res.ok) throw new Error(`Gemini ${res.status}: ${(await res.text()).slice(0, 200)}`);
-  const data = await res.json();
-  return data.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim() || '';
+  if (!res.ok) throw new Error(`${res.status}: ${(await res.text()).slice(0, 200)}`);
+  const candidate = (await res.json()).candidates?.[0];
+  if (candidate?.finishReason === 'MAX_TOKENS') throw new Error('answer was cut off');
+  return candidate?.content?.parts?.filter(p => !p.thought).map(p => p.text || '').join('').trim() || '';
 }
 
 async function complete(messages, { prefer = 'groq', ...opts } = {}) {
   const status = aiStatus();
-  const order = prefer === 'gemini' ? ['gemini', 'groq'] : ['groq', 'gemini'];
-  for (const provider of order) {
+  const call = { groq: callGroq, gemini: callGemini };
+  for (const provider of prefer === 'gemini' ? ['gemini', 'groq'] : ['groq', 'gemini']) {
     if (!status[provider]) continue;
-    try {
-      const text = provider === 'groq' ? await callGroq(messages, opts) : await callGemini(messages, opts);
-      if (text) return { text, source: provider };
-    } catch (error) {
-      console.warn(`[ai] ${provider} failed:`, error.message);
+    for (const model of MODELS[provider]()) {
+      try {
+        const text = await call[provider](model, messages, opts);
+        if (text) return { text, source: provider };
+      } catch (error) {
+        console.warn(`[ai] ${provider} ${model} failed:`, error.message);
+        if (/^401|^403/.test(error.message)) break; // a wrong key fails for every model
+      }
     }
   }
   return null;
@@ -73,59 +80,70 @@ function parseJson(text) {
   }
 }
 
-const pl = m => ({ month: m.label, so_far: m.is_current ? `${m.days_elapsed} of ${m.days_in_month} days` : 'full month', revenue: m.revenue, cost_of_goods: m.cogs, gross_profit: m.gross_profit, gross_margin_pct: m.gross_margin_pct, running_costs: m.expenses, other_income: m.other_income, net_profit: m.net_profit, projected_net_profit: m.projected_net, wastage: m.wastage });
+const plLine = m => `${m.label}${m.is_current ? ` (so far, ${m.days_elapsed} of ${m.days_in_month} days)` : ''}: sales ${m.revenue}; cost of goods ${m.cogs}; gross profit ${m.gross_profit} (${m.gross_margin_pct}% margin); running costs ${m.expense_total} (${Object.entries(m.expenses).map(([k, v]) => `${k} ${Math.round(v)}`).join(', ') || 'none'}); other income ${m.other_income}; NET ${m.net_profit >= 0 ? 'PROFIT' : 'LOSS'} ${Math.abs(m.net_profit)}${m.is_current ? `; on pace for month-end net ${m.projected_net}` : ''}; cash in ${m.cash_in}; cash out ${m.cash_out}; stock written off ${m.wastage}`;
+const productRefs = snap => new Map(snap.products.map((p, i) => [`P${i + 1}`, p.id]));
+const customerRefs = snap => new Map(snap.customers.map((c, i) => [`C${i + 1}`, c.id]));
 
-// A compact, token-cheap picture of the business for the model.
-export function buildContext(snap) {
+// Everything the assistant may use, as compact text: it must fit the free AI plans' per-minute limits.
+// Every figure is already worked out by logic.js, so the model explains numbers and never computes them.
+export function buildContext(snap, { question = '' } = {}) {
   const m = snap.metrics;
-  const thisMonth = snap.months[snap.months.length - 1];
-  const lastMonth = snap.months[snap.months.length - 2];
-  return JSON.stringify({
-    store: { name: snap.store.name, city: snap.store.city, owner: snap.store.owner_name },
-    today: snap.today,
-    cash: {
-      in_hand: m.cash_available, safe_to_spend_today: m.safe_to_spend, safe_to_order_today: m.safe_to_order, committed: m.split,
-      supplier_dues_total: m.supplier_dues_total, customer_receivables: m.receivables, overdue_khata: m.overdue_total,
-      net_position: m.net_position, sales_today: m.today_sales, sales_change_vs_last_month_pct: m.sales_change_percent
-    },
-    profit_and_loss: { this_month: pl(thisMonth), last_month: pl(lastMonth) },
-    health_score: { overall: m.health, ...m.scores },
-    safe_order_plan: {
-      budget: snap.plan.budget, total: snap.plan.total, left_after: snap.plan.remaining,
-      buy_now: snap.plan.items.map(i => ({ product: i.name, qty: i.qty, cost: i.cost, supplier: i.supplier_name, partial: i.partial, why: i.reason })),
-      wait_for_cash: snap.plan.deferred.map(i => ({ product: i.name, qty: i.qty, cost: i.cost }))
-    },
-    alerts: snap.alerts.slice(0, 15).map(a => `${a.level}: ${a.title}. ${a.detail}`),
-    fast_sellers: snap.fast_sellers.map(f => ({ product: f.name, per_day: f.daily_sales, sold_7_days: f.sold_7d, trend_pct: f.trend_pct })),
-    expiring: snap.expiring.map(e => ({ product: e.name, days_left: e.days_left, expired: e.expired_qty, may_not_sell: e.at_risk_qty, value_at_risk: e.value_at_risk })),
-    products: snap.products.map(p => ({
-      id: p.id, name: `${p.name} ${p.unit || ''}`.trim(), status: p.status, stock: p.stock, per_day: p.daily_sales,
-      days_cover: p.cover_days, reorder_point: p.reorder_point, suggested_order: p.suggested_qty, cost: p.unit_cost,
-      price: p.selling_price, mrp: p.mrp, margin_pct: p.margin_pct, supplier: p.supplier_name
-    })),
-    customers_with_balance: snap.customers.filter(c => c.balance > 0).map(c => ({ id: c.id, name: c.name, balance: c.balance, days_pending: c.days_overdue, usually_pays_in: c.usual_pay_days, overdue: c.overdue })),
-    suppliers: snap.suppliers.map(s => ({ name: s.name, due: s.amount_due, due_in_days: s.due_in_days, delivery_days: s.avg_delivery_days, rating: s.rating })),
-    cheaper_supplier_options: snap.savings.map(s => ({ product: s.product_name, now: `${inr(s.current_price)} at ${s.current_supplier}`, better: `${inr(s.better_price)} at ${s.better_supplier}`, monthly_saving: s.monthly_saving })),
-    open_orders: snap.orders.filter(o => o.status === 'draft' || o.status === 'placed').map(o => ({ product: o.product_name, qty: o.quantity, total: o.total, status: o.status }))
-  });
+  const months = snap.months;
+  const month = months[months.length - 1];
+  const q = question.toLowerCase();
+  const refOf = new Map([...productRefs(snap)].map(([r, id]) => [id, r]));
+  const custRef = new Map([...customerRefs(snap)].map(([r, id]) => [id, r]));
+  const rank = { out: 0, reorder: 1, watch: 2, slow: 3, healthy: 4 };
+  const asked = p => p.name.toLowerCase().split(/[^a-z0-9]+/).some(w => w.length > 3 && q.includes(w));
+  const listed = [...snap.products].sort((a, b) => Number(asked(b)) - Number(asked(a)) || rank[a.status] - rank[b.status] || b.daily_sales - a.daily_sales).slice(0, 60);
+  const owing = snap.customers.filter(c => c.balance > 0);
+  const list = (title, rows, none) => `${title}\n${rows.length ? rows.join('\n') : none}`;
+  return [
+    `SHOP: ${snap.store.name}, ${snap.store.city || 'city not set'}. Today is ${snap.today}. All money in rupees.`,
+    `BALANCE: cash in hand ${m.cash_available}; customers owe the shop ${m.receivables} (overdue ${m.overdue_total} from ${m.overdue_count}); shop owes suppliers ${m.supplier_dues_total}; net position ${m.net_position}.
+SAFE TO SPEND TODAY: ${m.safe_to_spend} = cash ${m.cash_available} - supplier dues within 7 days ${m.split.supplier_dues_soon} - bills this week ${m.split.upcoming_expenses} - safety buffer ${m.split.operating_buffer} - draft orders ${m.split.draft_orders}.
+SAFE TO ORDER TODAY: ${m.safe_to_order} (the part of safe-to-spend that the order plan below uses). Sales today: ${m.today_sales}. Sales this month vs same days last month: ${m.sales_change_percent}%.
+BUSINESS HEALTH: ${m.health}/100 (cash ${m.scores.cash}, stock ${m.scores.stock}, collections ${m.scores.collections}, profit ${m.scores.profit}).`,
+    `PROFIT AND LOSS\n${plLine(month)}\n${plLine(months[months.length - 2])}`,
+    list(`ORDER PLAN FOR TODAY (most urgent first, within budget ${snap.plan.budget}, total ${snap.plan.total}, left after ${snap.plan.remaining})`,
+      snap.plan.items.map(i => `${refOf.get(i.product_id)} ${i.name}: buy ${i.qty}${i.partial ? ` of ${i.full_qty} needed` : ''}, cost ${i.cost}, from ${i.supplier_name}. ${i.reason}`), 'Nothing needs ordering.'),
+    ...(snap.plan.deferred.length ? [`WAIT FOR MORE CASH: ${snap.plan.deferred.map(i => `${i.name} ${i.qty} for ${i.cost}`).join('; ')}`] : []),
+    list(`BEST SELLERS THIS MONTH (by sales value)`, month.top_products.map((t, i) => `${i + 1}. ${t.name}: ${t.units} units, sales ${t.revenue}, gross profit ${t.profit}`), 'No sales recorded this month.'),
+    `SELLING SPEED NOW: ${[...snap.products].filter(p => p.daily_sales > 0).sort((a, b) => b.daily_sales - a.daily_sales).slice(0, 8).map(p => `${p.name} ${p.daily_sales}/day${p.trend_pct != null ? ` (${p.trend_pct >= 0 ? '+' : ''}${p.trend_pct}% vs last week)` : ''}`).join('; ') || 'not known yet'}`,
+    list(`STOCK (${snap.products.length} products${listed.length < snap.products.length ? `, ${listed.length} most relevant shown` : ''}; ${m.reorder_count} at reorder point, ${m.slow_count} slow)
+ref | product | status | in stock | sold/day | days left | reorder at | on order | suggested order | cost | price | supplier`,
+      listed.map(p => `${refOf.get(p.id)} | ${p.name} ${p.unit || ''} | ${p.status} | ${p.stock} | ${p.daily_sales} | ${p.cover_days ?? '-'} | ${p.reorder_point} | ${p.on_order} | ${p.suggested_qty} | ${p.unit_cost} | ${p.selling_price} | ${p.supplier_name}`), 'No products yet.'),
+    list('EXPIRING WITHIN 7 DAYS OR EXPIRED', snap.expiring.map(e => `${refOf.get(e.id)} ${e.name}: ${e.expired_qty ? `${e.expired_qty} expired` : `${e.expiring_qty} expire in ${e.days_left} days`}; ${e.at_risk_qty} may not sell, worth ${e.value_at_risk}`), 'None.'),
+    list('KHATA (customers who owe)', owing.slice(0, 25).map(c => `${custRef.get(c.id)} ${c.name}: ${c.balance}, ${c.days_overdue} days pending, usually pays in ${c.usual_pay_days}${c.overdue ? ', OVERDUE' : ''}`), 'Nobody owes anything.'),
+    list('SUPPLIERS', snap.suppliers.slice(0, 20).map(s => `${s.name}: shop owes ${s.amount_due}${s.amount_due > 0 && s.due_in_days != null ? ` due in ${s.due_in_days} days` : ''}; delivers in ${s.avg_delivery_days} days`), 'None saved.'),
+    list('CHEAPER SUPPLIER QUOTES', snap.savings.slice(0, 12).map(s => `${s.product_name}: ${s.better_price} at ${s.better_supplier} instead of ${s.current_price} at ${s.current_supplier}, saves ${s.monthly_saving} a month`), 'None.'),
+    `OPEN ORDERS: ${snap.orders.filter(o => ['draft', 'placed'].includes(o.status)).slice(0, 15).map(o => `${o.product_name} ${o.quantity} (${o.status}, ${o.total})`).join('; ') || 'none'}`,
+    `LATEST CASH BOOK ENTRIES: ${snap.transactions.slice(0, 8).map(t => `${t.date} ${t.type === 'income' ? '+' : '-'}${t.amount} ${t.description}`).join('; ') || 'none'}`
+  ].join('\n\n');
 }
 
-const SYSTEM = `You are DukaanFlow, a friendly, practical business advisor for a small Indian retail merchant (kirana / general store). You talk with the shop owner like a trusted accountant who knows their numbers.
-Rules:
-- Use ONLY the business data provided. If the data does not contain the answer, say so and suggest what to record.
-- Lead with the answer, then the reason, then one clear next step. Keep it short: 2-6 sentences or a short list.
-- When asked what to buy or how to spend, follow the safe order plan and the safe-to-spend figure. Say plainly when a purchase is not safe, and what to do first (collect khata, clear expiring stock, wait for sales).
-- Warn about expiring stock, items at their reorder point, dues coming up and overdue khata when relevant.
-- Money in Indian format with the rupee sign, e.g. ₹12,500. Never invent numbers.
-- Never claim you sent messages, placed orders or moved money; the owner does that in the app.
-- No markdown headings or tables. Use **bold** sparingly and "- " bullets for lists.`;
+const SYSTEM = `You are the business advisor inside DukaanFlow, speaking to the owner of a small Indian retail shop. You write like a careful, courteous accountant.
+
+Accuracy
+- Use only the figures in the business data. Copy them exactly; do not recalculate, estimate or round them differently.
+- If the data does not hold the answer, say so in one sentence and name what to record in DukaanFlow.
+- Order advice comes from ORDER PLAN FOR TODAY: use its products, quantities and costs. Never suggest spending above SAFE TO SPEND TODAY. If the owner asks about a larger amount, say it is not safe and what to do first.
+- A loss early in the month is often rent and salary paid up front: give the month-end pace along with it.
+- Answer every part of a question that has several parts.
+- You cannot place orders, send messages or move money. Tell the owner where to do it in the app.
+
+Format
+- Line 1: the direct answer in one sentence, in bold.
+- Then 2 to 6 bullets starting with "- ", each with the key figures. Put product names and amounts where they are easy to scan.
+- Last line: "**Next step:** " and one specific action for today.
+- Rupees in Indian format, like ₹12,500. Plain professional language: no emojis, headings, tables, greetings or filler.
+- Never show reference codes such as P12 or C3, or words from the data layout such as "ref".`;
 
 export async function ask({ question, history = [], lang = 'en', snap }) {
   const language = LANGS[lang] || 'English';
   const messages = [
-    { role: 'system', content: `${SYSTEM}\n- Reply in ${language}.` },
-    { role: 'system', content: `Business data (JSON):\n${buildContext(snap)}` },
-    ...history.slice(-8).map(h => ({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 2000) })),
+    { role: 'system', content: `${SYSTEM}\n- Reply in ${language}${lang === 'en' ? '' : `, including the "Next step" label`}.\n\nBUSINESS DATA\n${buildContext(snap, { question })}` },
+    ...history.slice(-6).map(h => ({ role: h.role === 'assistant' ? 'assistant' : 'user', content: String(h.content).slice(0, 900) })),
     { role: 'user', content: question }
   ];
   const result = await complete(messages, { prefer: 'groq', maxTokens: 700 });
@@ -138,22 +156,22 @@ const KINDS = new Set(['order', 'collect', 'supplier', 'stock', 'cash']);
 export async function brief({ snap, lang = 'en' }) {
   const language = LANGS[lang] || 'English';
   const messages = [
-    { role: 'system', content: `${SYSTEM}\nYou write the merchant's morning brief in ${language}.` },
+    { role: 'system', content: `${SYSTEM}\n\nFor this task, ignore the Format section: you write the owner's morning brief in ${language}, as JSON.` },
     {
       role: 'user',
-      content: `Business data (JSON):\n${buildContext(snap)}\n\nReturn JSON only:
-{"headline": "one sentence on what is safe to order or spend today", "actions": [{"kind": "order|collect|supplier|stock|cash", "target_id": "id of the product (order, supplier, stock) or customer (collect), else null", "title": "short imperative, max 8 words", "detail": "one sentence with the numbers"}]}
-Give 3 or 4 actions, most valuable first. Cover restocking within the safe budget, expiring stock, and collections when they apply. Use ids exactly as they appear in the data.`
+      content: `BUSINESS DATA\n${buildContext(snap)}\n\nReturn JSON only:
+{"headline": "one sentence on what is safe to order or spend today", "actions": [{"kind": "order|collect|supplier|stock|cash", "target_id": "reference code of the product such as P4 (order, supplier, stock) or of the customer such as C2 (collect), else null", "title": "short imperative, max 8 words", "detail": "one sentence with the numbers"}]}
+Give 3 or 4 actions, most valuable first. Cover restocking within the safe budget, expiring stock, and collections when they apply. Put reference codes only in target_id.`
     }
   ];
   const result = await complete(messages, { prefer: 'gemini', json: true, maxTokens: 800 });
   const parsed = result && parseJson(result.text);
   if (parsed?.headline && Array.isArray(parsed.actions)) {
-    const ids = new Set([...snap.products.map(p => p.id), ...snap.customers.map(c => c.id)]);
+    const ids = new Map([...productRefs(snap), ...customerRefs(snap)]);
     const actions = parsed.actions
       .filter(a => a && KINDS.has(a.kind) && a.title)
       .slice(0, 4)
-      .map(a => ({ kind: a.kind, target_id: ids.has(a.target_id) ? a.target_id : null, title: String(a.title).slice(0, 80), detail: String(a.detail || '').slice(0, 260) }));
+      .map(a => ({ kind: a.kind, target_id: ids.get(a.target_id) || null, title: String(a.title).slice(0, 80), detail: String(a.detail || '').slice(0, 260) }));
     if (actions.length) return { headline: String(parsed.headline).slice(0, 220), actions, source: result.source };
   }
   return { ...rulesBrief(snap), source: 'rules' };
@@ -165,10 +183,10 @@ export async function report({ snap, month, lang = 'en' }) {
   const prev = idx > 0 ? snap.months[idx - 1] : null;
   const language = LANGS[lang] || 'English';
   const messages = [
-    { role: 'system', content: `${SYSTEM}\nYou write a clear monthly business report for the shop owner in ${language}.` },
+    { role: 'system', content: `${SYSTEM}\n\nFor this task, use the report layout you are given instead of the Format section. Write in ${language}.` },
     {
       role: 'user',
-      content: `Business data (JSON):\n${buildContext(snap)}\n\nReport month details (JSON):\n${JSON.stringify({ month: pl(m), top_products: m.top_products, channels: m.channels, collections: m.collections, cash_in: m.cash_in, cash_out: m.cash_out, previous_month: prev ? pl(prev) : null })}
+      content: `BUSINESS DATA\n${buildContext(snap)}\n\nMONTH TO REPORT ON\n${plLine(m)}\nPaid by UPI ${m.channels.upi}, cash ${m.channels.cash}, on khata ${m.channels.credit}; khata collected ${m.collections}\nBest sellers: ${m.top_products.map(t => `${t.name} ${t.units} units, sales ${t.revenue}`).join('; ') || 'none'}\nMONTH BEFORE\n${prev ? plLine(prev) : 'not available'}
 
 Write the report as plain text with these four parts, each starting with its title on its own line in bold:
 **Summary** (3 sentences: profit or loss, sales, margin, compared with the previous month)
@@ -228,51 +246,169 @@ Mention the amount exactly as written. Include a thank-you. ${store.upi_id ? `UP
   return { message: templateReminder(customer, store.name, lang), source: 'rules' };
 }
 
-// Transparent fallback answers (English) when no AI provider is reachable.
+// Answers written by the app itself (English) when no AI provider is reachable.
+// Same layout as the AI: a bold direct answer, the figures, then one next step.
+const signed = v => (v < 0 ? `-${inr(-v)}` : inr(v));
+const days = n => `${n} ${n === 1 ? 'day' : 'days'}`;
+const COMMON_WORDS = new Set(['real', 'good', 'gold', 'fresh', 'power', 'easy', 'wash', 'classic', 'premium', 'original', 'simply', 'smart', 'health', 'drink', 'cream', 'style', 'india', 'magic', 'instant', 'strength', 'shine', 'minute', 'gate', 'stock', 'product', 'item', 'with']);
+
+const TOPICS = [
+  { // how much is safe to use
+    match: /safe|spend|afford|how much (can|should) i (use|order|buy)/,
+    build({ metrics: m }) {
+      return {
+        head: `You can safely spend ${inr(m.safe_to_spend)} today, and ${inr(m.safe_to_order)} of that covers the stock you need.`,
+        lines: [`Cash in hand: ${inr(m.cash_available)}`, `Kept for supplier dues this week: ${inr(m.split.supplier_dues_soon)}`, `Kept for bills this week: ${inr(m.split.upcoming_expenses)}`, `Safety buffer: ${inr(m.split.operating_buffer)}`, ...(m.split.draft_orders ? [`Draft orders: ${inr(m.split.draft_orders)}`] : [])],
+        next: m.safe_to_order > 0 ? 'Open Buy stock and add the order plan to your cart.' : 'Keep the cash; nothing needs restocking today.'
+      };
+    }
+  },
+  {
+    match: /re-?order|re-?stock|order|\bbuy\b|purchase|running low|low stock|out of stock|need.*stock/,
+    build({ plan, products }) {
+      if (!plan.items.length && !plan.deferred.length) return { head: products.length ? 'Nothing needs reordering today.' : 'You have no products saved yet, so there is nothing to reorder.', lines: [], next: products.length ? 'Keep your cash, and check again after tomorrow’s sales.' : 'Add your products on the Stock page.' };
+      return {
+        head: plan.items.length ? `Order ${plan.items.length} ${plan.items.length === 1 ? 'product' : 'products'} today for ${inr(plan.total)}, within your safe budget of ${inr(plan.budget)}.` : 'Your safe budget cannot cover a restock today.',
+        lines: [...plan.items.slice(0, 8).map(i => `${i.name}: ${i.qty} units, ${inr(i.cost)}, from ${i.supplier_name}. ${i.reason}${i.partial ? ` (${i.full_qty} needed in full)` : ''}`),
+          ...(plan.items.length > 8 ? [`Also in the plan: ${plan.items.slice(8).map(i => `${i.name} (${i.qty})`).join(', ')}`] : []),
+          ...(plan.deferred.length ? [`Wait for more cash: ${plan.deferred.map(i => `${i.name} (${inr(i.cost)})`).join(', ')}`] : [])],
+        next: plan.items.length ? `Start with ${plan.items[0].name}, then place the rest from Buy stock.` : 'Collect overdue khata first, then order the most urgent item.'
+      };
+    }
+  },
+  {
+    match: /profit|loss|earn|margin|expense|cost|how.*(month|business)|month.*(going|doing)|revenue|turnover/,
+    build({ months }) {
+      const m = months[months.length - 1];
+      const last = months[months.length - 2];
+      if (!m.revenue && !m.expense_total) return { head: `No sales or expenses are recorded for ${m.label} yet, so profit cannot be worked out.`, lines: [], next: 'Record a bill on the Sell page and your costs in Profit & cash.' };
+      const costs = Object.entries(m.expenses).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${k} ${inr(v)}`).join(', ');
+      return {
+        head: `${m.label} shows a ${m.net_profit >= 0 ? 'profit' : 'loss'} of ${inr(Math.abs(m.net_profit))} so far, after ${m.days_elapsed} of ${days(m.days_in_month)}.`,
+        lines: [`Sales: ${inr(m.revenue)}`, `Gross profit: ${inr(m.gross_profit)} (${m.gross_margin_pct}% margin)`, `Running costs: ${inr(m.expense_total)}${costs ? ` (${costs})` : ''}`,
+          `At this pace the month ends with a ${m.projected_net >= 0 ? 'profit' : 'loss'} of about ${inr(Math.abs(m.projected_net))}`, ...(last.revenue ? [`${last.label}: sales ${inr(last.revenue)}, ${last.net_profit >= 0 ? 'profit' : 'loss'} ${inr(Math.abs(last.net_profit))}`] : [])],
+        next: m.net_profit < 0 && m.projected_net >= 0 ? 'Keep your best sellers in stock: monthly costs are already paid, so each sale now adds to profit.' : 'Review the cost breakdown in Profit & cash.'
+      };
+    }
+  },
+  {
+    match: /sell(ing|s|er)?\b.*(most|fast|best|top)|(most|fast|best|top|popular|highest).*(sell|sold|sale|moving|product|item)|popular/,
+    build({ months, products }) {
+      const m = months[months.length - 1];
+      const byId = new Map(products.map(p => [p.id, p]));
+      if (!m.top_products.length) return { head: 'No sales are recorded this month yet, so there is no best seller to show.', lines: [], next: 'Record your bills on the Sell page.' };
+      const low = m.top_products.map(t => byId.get(t.product_id)).find(p => p && ['out', 'reorder'].includes(p.status));
+      const fastest = [...products].sort((a, b) => b.daily_sales - a.daily_sales)[0];
+      return {
+        head: `${m.top_products[0].name} is your best seller this month, with ${inr(m.top_products[0].revenue)} in sales.`,
+        lines: [...m.top_products.slice(0, 5).map(t => `${t.name}: ${t.units} units, ${inr(t.revenue)} sales, ${inr(t.profit)} gross profit`), ...(fastest ? [`Fastest by units: ${fastest.name}, ${fastest.daily_sales} a day`] : [])],
+        next: low ? `${low.name} is a best seller at its reorder point. Order ${low.suggested_qty || 'more'} today.` : 'Keep these products in stock at all times.'
+      };
+    }
+  },
+  {
+    match: /expir|spoil|waste|write.?off/,
+    build({ expiring, metrics }) {
+      if (!expiring.length) return { head: 'Nothing expires in the next 7 days.', lines: [], next: 'Keep entering expiry dates when orders arrive.' };
+      const gone = expiring.find(e => e.expired_qty);
+      const risky = expiring.find(e => e.at_risk_qty);
+      return {
+        head: `${expiring.length} ${expiring.length === 1 ? 'product needs' : 'products need'} attention for expiry, with ${inr(metrics.value_at_risk)} of stock at risk.`,
+        lines: expiring.slice(0, 8).map(e => `${e.name}: ${e.expired_qty ? `${e.expired_qty} already expired` : `${e.expiring_qty} expire ${e.days_left === 0 ? 'today' : `in ${days(e.days_left)}`}`}${e.at_risk_qty ? `, about ${e.at_risk_qty} may not sell (${inr(e.value_at_risk)})` : ', expected to sell in time'}`),
+        next: gone ? `Take ${gone.name} off the shelf and write it off.` : risky ? `Put ${risky.name} at the front and offer a small discount.` : 'Keep these at the front of the shelf so they sell first.'
+      };
+    }
+  },
+  {
+    match: /collect|customer|credit|\bowe|receivable|khata|udhaar|pending|remind/,
+    build({ customers, metrics: m }) {
+      const overdue = customers.filter(c => c.overdue);
+      if (!overdue.length) return { head: `No customer is overdue. ${inr(m.receivables)} is outstanding in total.`, lines: customers.filter(c => c.balance > 0).slice(0, 5).map(c => `${c.name}: ${inr(c.balance)}, ${days(c.days_overdue)} pending`), next: 'No reminder is needed today.' };
+      return {
+        head: `${overdue.length} ${overdue.length === 1 ? 'customer is' : 'customers are'} overdue, for ${inr(m.overdue_total)} in total.`,
+        lines: overdue.slice(0, 6).map(c => `${c.name}: ${inr(c.balance)}, ${days(c.days_overdue)} pending (usually pays in ${c.usual_pay_days})`),
+        next: `Send ${overdue[0].name} a reminder from Khata.`
+      };
+    }
+  },
+  {
+    match: /supplier|cheaper|saving|overpay|quote|\bdues?\b/,
+    build({ suppliers, savings, metrics: m }) {
+      const due = suppliers.filter(s => s.amount_due > 0);
+      return {
+        head: `You owe suppliers ${inr(m.supplier_dues_total)}${savings.length ? `, and cheaper quotes could save about ${inr(m.savings_total)} a month` : ''}.`,
+        lines: [...due.slice(0, 5).map(s => `${s.name}: ${inr(s.amount_due)}${s.due_in_days == null ? '' : s.due_in_days < 0 ? `, ${days(-s.due_in_days)} late` : s.due_in_days === 0 ? ', due today' : `, due in ${days(s.due_in_days)}`}`),
+          ...savings.slice(0, 4).map(s => `${s.product_name}: ${inr(s.better_price)} at ${s.better_supplier} instead of ${inr(s.current_price)}, saves ${inr(s.monthly_saving)} a month`)],
+        next: savings.length ? `Check quality with ${savings[0].better_supplier}, then switch ${savings[0].product_name} on the Suppliers page.` : 'Pay the nearest due first.'
+      };
+    }
+  },
+  {
+    match: /balance|cash|money|bank|net position|in hand/,
+    build({ metrics: m }) {
+      return {
+        head: `You have ${inr(m.cash_available)} in hand, and a net position of ${signed(m.net_position)}.`,
+        lines: [`Customers owe you: ${inr(m.receivables)}`, `You owe suppliers: ${inr(m.supplier_dues_total)}`, `Safe to spend today: ${inr(m.safe_to_spend)}`, `Sales today so far: ${inr(m.today_sales)}`],
+        next: m.overdue_total > 0 ? `Collect the ${inr(m.overdue_total)} that is overdue.` : 'Update cash in hand if you counted a different amount.'
+      };
+    }
+  },
+  {
+    match: /stock|inventory|slow|dead|shelf/,
+    build({ products, metrics: m }) {
+      const count = s => products.filter(p => p.status === s).length;
+      const slow = products.filter(p => p.status === 'slow');
+      const urgent = products.filter(p => ['out', 'reorder'].includes(p.status)).sort((a, b) => (a.cover_days ?? 0) - (b.cover_days ?? 0));
+      return {
+        head: `You stock ${products.length} products, and ${m.reorder_count} of them need reordering now.`,
+        lines: [`Out of stock: ${count('out')}. At reorder point: ${count('reorder')}. Running low: ${count('watch')}. Healthy: ${count('healthy')}. Slow: ${slow.length}`,
+          ...urgent.slice(0, 5).map(p => `${p.name}: ${p.stock} left, about ${days(p.cover_days ?? 0)}. Suggested order: ${p.suggested_qty}${p.on_order ? ` (${p.on_order} already on order)` : ''}`),
+          ...(slow.length ? [`Slow, do not reorder: ${slow.map(p => `${p.name} (${p.stock})`).join(', ')}`] : [])],
+        next: urgent.length ? `Reorder ${urgent[0].name} first.` : 'No order is needed today.'
+      };
+    }
+  }
+];
+
+function productAnswer(p) {
+  const order = p.suggested_qty ? `Order ${p.suggested_qty} from ${p.supplier_name} for ${inr(p.suggested_qty * p.unit_cost)}.` : '';
+  return {
+    head: `${p.name}${p.unit ? ` (${p.unit})` : ''}: ${p.stock} in stock${p.cover_days != null ? `, enough for about ${days(p.cover_days)}` : ''}.`,
+    lines: [`Sales speed: ${p.daily_sales} a day, ${p.sold_7d} in the last 7 days`, `Reorder point: ${p.reorder_point}${p.on_order ? `. On order: ${p.on_order}` : ''}`, `Cost ${inr(p.unit_cost)}, price ${inr(p.selling_price)}, margin ${p.margin_pct}%`, ...(p.next_expiry ? [`Next expiry: ${p.next_expiry}`] : [])],
+    next: order || (p.status === 'slow' ? 'Do not reorder; it is selling slowly.' : 'No order is needed now.')
+  };
+}
+
+const layout = parts => parts.map(a => [`**${a.head}**`, ...a.lines.map(l => `- ${l}`)].join('\n')).join('\n\n') + `\n\n**Next step:** ${parts[0].next}`;
+
 export function rulesAnswer(question, snap) {
   const q = String(question || '').toLowerCase();
   const m = snap.metrics;
-  const plan = snap.plan;
-  const month = snap.months[snap.months.length - 1];
-  const amount = q.match(/(?:₹|rs\.?\s*)\s*(\d[\d,]*)|(\d[\d,]*)\s*(k\b|thousand|lakh|rupees?)/i);
+
+  const amount = q.match(/(?:₹|rs\.?|inr)\s*(\d[\d,]*(?:\.\d+)?)\s*(k\b|thousand|lakh)?|(\d[\d,]*(?:\.\d+)?)\s*(k\b|thousand|lakh|rupees?)/i);
   if (amount) {
-    let value = Number((amount[1] || amount[2]).replaceAll(',', ''));
-    if (/k\b|thousand/.test(amount[3] || '')) value *= 1000;
-    if (/lakh/.test(amount[3] || '')) value *= 100000;
-    if (value > m.safe_to_spend) return `${inr(value)} is ${inr(value - m.safe_to_spend)} more than is safe today (${inr(m.safe_to_spend)}). Spend ${inr(plan.total)} on the safe order plan instead: ${plan.items.slice(0, 4).map(i => `${i.qty} × ${i.name}`).join(', ')}. Collecting overdue khata of ${inr(m.overdue_total)} would free up more.`;
-    return `Yes. ${inr(value)} fits inside today's safe-to-spend of ${inr(m.safe_to_spend)}, leaving ${inr(m.safe_to_spend - value)}. Put it on the items in the safe order plan first.`;
+    const unit = amount[2] || amount[4] || '';
+    const value = Number((amount[1] || amount[3]).replaceAll(',', '')) * (/lakh/.test(unit) ? 100000 : /k|thousand/.test(unit) ? 1000 : 1);
+    const ok = value <= m.safe_to_spend;
+    return layout([{
+      head: ok ? `Yes, ${inr(value)} is safe to spend today.` : `No, ${inr(value)} is ${inr(value - m.safe_to_spend)} more than is safe to spend today.`,
+      lines: [`Safe to spend today: ${inr(m.safe_to_spend)}`, ...(ok ? [`Left after this: ${inr(m.safe_to_spend - value)}`] : [`Overdue khata you could collect: ${inr(m.overdue_total)}`]), `Stock you need today: ${inr(snap.plan.total)} for ${snap.plan.items.length} products`],
+      next: ok ? 'Use it on the order plan in Buy stock first.' : `Limit today’s order to ${inr(snap.plan.total)} and collect overdue khata.`
+    }]);
   }
-  if (/order|buy|stock up|restock|reorder|purchase|what should i/.test(q)) {
-    if (!plan.items.length) return 'Nothing needs restocking right now. Hold your cash.';
-    return `You can safely order ${inr(plan.total)} today:\n${plan.items.map(i => `- ${i.qty} × ${i.name} from ${i.supplier_name} (${inr(i.cost)})${i.partial ? ', partial' : ''}`).join('\n')}${plan.deferred.length ? `\nWait for more cash before: ${plan.deferred.map(i => i.name).join(', ')}.` : ''}`;
-  }
-  if (/expir|expiry|waste|spoil/.test(q)) {
-    if (!snap.expiring.length) return 'Nothing is expiring in the next 7 days.';
-    return `${snap.expiring.length} products are expiring soon:\n${snap.expiring.map(e => `- ${e.name}: ${e.expired_qty ? `${e.expired_qty} expired` : `expires in ${e.days_left} days`}${e.at_risk_qty ? `, about ${e.at_risk_qty} may not sell` : ''}`).join('\n')}\nPut them at the front, offer a small discount, or offer them to nearby shops.`;
-  }
-  if (/fast|selling|best seller|top|popular/.test(q)) {
-    return `Your fastest sellers:\n${snap.fast_sellers.slice(0, 6).map(f => `- ${f.name}: ${f.daily_sales}/day${f.trend_pct != null ? ` (${f.trend_pct >= 0 ? '+' : ''}${f.trend_pct}% vs last week)` : ''}`).join('\n')}`;
-  }
-  if (/profit|loss|month|report|earn|margin/.test(q)) {
-    return `${month.label} so far: sales ${inr(month.revenue)}, gross profit ${inr(month.gross_profit)} (${month.gross_margin_pct}%), running costs ${inr(month.expense_total)}, so ${month.net_profit >= 0 ? 'a profit' : 'a loss'} of ${inr(Math.abs(month.net_profit))}. At this pace the month ends near ${inr(month.projected_net)}. Rent and salary are paid at the start of the month, so the figure improves as sales come in.`;
-  }
-  if (/collect|customer|credit|owe|receivable|khata|udhaar/.test(q)) {
-    const overdue = snap.customers.filter(c => c.overdue);
-    const top = overdue[0];
-    if (!overdue.length) return `No customer is past their usual payment window. Total credit outstanding is ${inr(m.receivables)}.`;
-    return `${overdue.length} customers are overdue, totalling ${inr(m.overdue_total)}. Start with ${top.name}: ${inr(top.balance)}, pending ${top.days_overdue} days (usually pays in ${top.usual_pay_days}).`;
-  }
-  if (/supplier|cheaper|saving|leak|price/.test(q)) {
-    const top = snap.savings[0];
-    if (!top) return 'Your current suppliers already have the best prices on record.';
-    return `Switching suppliers on ${snap.savings.length} products could save about ${inr(m.savings_total)} a month. The biggest: ${top.product_name} at ${inr(top.better_price)} from ${top.better_supplier} instead of ${inr(top.current_price)}.`;
-  }
-  const product = snap.products.find(p => q.includes(p.name.toLowerCase()) || p.name.toLowerCase().split(/\s+/).some(w => w.length > 3 && q.includes(w)));
-  if (product) {
-    return `${product.name} ${product.unit || ''}: ${product.stock} in stock, sells ${product.daily_sales}/day, about ${product.cover_days ?? 0} days left (reorder at ${product.reorder_point}). ${product.suggested_qty ? `Order ${product.suggested_qty} from ${product.supplier_name} for ${inr(product.suggested_qty * product.unit_cost)}.` : 'No order needed now.'}${product.next_expiry ? ` Next batch expires ${product.next_expiry}.` : ''}`;
-  }
-  if (/cash|spend|money|balance/.test(q)) {
-    return `You hold ${inr(m.cash_available)}. After supplier dues this week, bills, your buffer and draft orders, ${inr(m.safe_to_spend)} is safe to spend, and ${inr(m.safe_to_order)} of that is the safe amount to order. Customers owe you ${inr(m.receivables)}; you owe suppliers ${inr(m.supplier_dues_total)}.`;
-  }
-  return `Today: ${inr(m.safe_to_spend)} safe to spend, ${inr(m.safe_to_order)} safe to order, ${m.reorder_count} products at reorder point, ${m.expiring_count} expiring soon, ${m.overdue_count} customers overdue. This month: ${month.net_profit >= 0 ? 'profit' : 'loss'} of ${inr(Math.abs(month.net_profit))} so far. Ask me what to order, what is expiring, or how the month is going.`;
+
+  const words = new Set(q.split(/[^a-z0-9]+/));
+  const named = snap.products.filter(p => q.includes(p.name.toLowerCase()) || p.name.toLowerCase().split(/[^a-z0-9]+/).some(w => w.length > 3 && !COMMON_WORDS.has(w) && words.has(w)));
+  if (named.length && named.length <= 3) return layout(named.map(productAnswer));
+
+  const topics = TOPICS.filter(t => t.match.test(q));
+  if (topics.length) return layout(topics.slice(0, 3).map(t => t.build(snap)));
+
+  const month = snap.months[snap.months.length - 1];
+  return layout([{
+    head: `Today you can safely spend ${inr(m.safe_to_spend)}, and your shop’s health score is ${m.health} out of 100.`,
+    lines: [`Balance: ${inr(m.cash_available)} in hand, ${inr(m.receivables)} owed to you, ${inr(m.supplier_dues_total)} owed to suppliers`, `${month.label} so far: ${month.net_profit >= 0 ? 'profit' : 'loss'} of ${inr(Math.abs(month.net_profit))} on sales of ${inr(month.revenue)}`,
+      `Stock: ${m.reorder_count} products to reorder, ${m.expiring_count} expiring soon`, ...(month.top_products[0] ? [`Best seller: ${month.top_products[0].name}`] : []), `Khata: ${inr(m.overdue_total)} overdue from ${m.overdue_count} customers`],
+    next: snap.plan.items.length ? `Order ${snap.plan.items[0].name} first. Ask me what to order for the full list.` : 'Ask me about stock, balance, profit or khata.'
+  }]);
 }

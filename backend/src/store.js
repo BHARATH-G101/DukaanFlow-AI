@@ -158,8 +158,32 @@ function supabaseStore(url, key) {
   };
 }
 
+// Accepts the project URL as people really paste it: without https://, with quotes, spaces or a
+// path at the end, or just the project ID. Returns null for anything else.
+export function projectUrl(value) {
+  const raw = String(value || '').trim().replace(/^["']+|["']+$/g, '').trim();
+  if (/^[a-z0-9]{20}$/.test(raw)) return `https://${raw}.supabase.co`;
+  try {
+    const url = new URL(/^https?:\/\//i.test(raw) ? raw : `https://${raw}`);
+    if (/[@\s]/.test(raw) || !/^https?:$/.test(url.protocol) || !(url.hostname.includes('.') || url.hostname === 'localhost')) return null;
+    if (/(^|\.)supabase\.com$/.test(url.hostname)) {
+      const id = /\/project\/([a-z0-9]{20})/.exec(url.pathname)?.[1]; // a dashboard link
+      return id ? `https://${id}.supabase.co` : null;
+    }
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
+
+// A wrong setting stops the app from taking data, with a message that says what to fix.
+const misconfigured = message => ({ kind: 'supabase', async verify() { throw httpError(503, message, { code: 'DATABASE' }); } });
+
 export async function createStore() {
-  const { SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY } = process.env;
-  if (SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY) return supabaseStore(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
-  return jsonStore();
+  const key = String(process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim().replace(/^["']+|["']+$/g, '');
+  if (!process.env.SUPABASE_URL?.trim() || !key) return jsonStore();
+  const url = projectUrl(process.env.SUPABASE_URL);
+  if (!url) return misconfigured('SUPABASE_URL is not a project URL. It should look like https://abcdefgh.supabase.co. Copy it from the Connect button in Supabase.');
+  if (key.startsWith('sb_publishable_')) return misconfigured('SUPABASE_SERVICE_ROLE_KEY holds the publishable key. Use the secret key, which starts with sb_secret_.');
+  return supabaseStore(url, key);
 }
